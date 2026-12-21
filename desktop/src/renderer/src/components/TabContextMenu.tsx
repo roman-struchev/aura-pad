@@ -9,6 +9,8 @@ interface TabContextMenuProps {
   onDetach: () => void
   detachLabel: string
   onShowHistory: () => void
+  // Only for an Untitled scratch tab (Cmd+T): move it out to a real file.
+  onSaveAs?: () => void
   // The tab's file, and the workspace roots "Copy Relative Path" measures
   // against. Absent for an extension tab, which has no file.
   filePath: string | null
@@ -31,6 +33,7 @@ export const TabContextMenu: React.FC<TabContextMenuProps> = ({
   onDetach,
   detachLabel,
   onShowHistory,
+  onSaveAs,
   canShowHistory,
   filePath,
   rootPaths,
@@ -48,6 +51,12 @@ export const TabContextMenu: React.FC<TabContextMenuProps> = ({
 
   return (
     <ContextMenu x={x} y={y}>
+      {onSaveAs && (
+        <>
+          <ContextMenuItem onClick={() => run(onSaveAs)}>Save As…</ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      )}
       <ContextMenuItem onClick={() => run(onTogglePin)}>{pinned ? 'Unpin' : 'Pin'}</ContextMenuItem>
       <ContextMenuItem onClick={() => run(onDetach)}>{detachLabel}</ContextMenuItem>
       <ContextMenuItem disabled={!canShowHistory} onClick={() => run(onShowHistory)}>

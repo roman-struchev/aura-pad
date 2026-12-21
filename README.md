@@ -53,6 +53,15 @@ curl -fsSL https://raw.githubusercontent.com/roman-struchev/aura-pad/main/script
   tree, no git panel, no terminal. Drag it out again (or right-click → Move Back to Main
   Window) and it returns to the main window. Either way the window goes when its last
   tab does — sent back or simply closed — rather than staying behind empty.
+- New tab with `Cmd+T`, new window with `Cmd+N`: an empty *Untitled* file to jot into
+  without picking a folder first. It is autosaved in the app's own folder and comes back
+  after a restart; right-click its tab → *Save As…* to move it where it belongs. One you
+  close empty is deleted.
+- Select occurrences the IntelliJ IDEA way: `Ctrl+G` adds the next occurrence of the
+  selection (or of the word under the caret), `Ctrl+Shift+G` takes the last one back,
+  `Ctrl+Cmd+G` selects them all — then type once to edit every one. (`Cmd+D`, VS Code's
+  key for this, is dictation here.) On Windows/Linux: `Alt+J`, `Alt+Shift+J`,
+  `Ctrl+Alt+Shift+J`.
 - Tabs with pinning and drag-to-reorder; reopen the last closed tab with `Cmd+Shift+T`.
   With more tabs than fit, the strip scrolls (wheel included), always keeps the
   active tab in view, and the chevron at its end lists every open tab.

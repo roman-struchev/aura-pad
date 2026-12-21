@@ -9,7 +9,11 @@ const APP_NAME = 'AuraPad'
 // keydown handler) so a key press only ever triggers one handler - except the
 // three marked `registerAccelerator: false`, which only *display* their key
 // here and let the renderer handle it (see the note on Find Action…).
-export function buildAppMenu(sendAction: (action: MenuAction) => void): Menu {
+export function buildAppMenu(
+  sendAction: (action: MenuAction) => void,
+  // Cmd+N is main's own: a new window is not something a renderer can open.
+  newWindow: () => void
+): Menu {
   const isMac = process.platform === 'darwin'
 
   const preferencesItem: Electron.MenuItemConstructorOptions = {
@@ -40,6 +44,19 @@ export function buildAppMenu(sendAction: (action: MenuAction) => void): Menu {
     {
       label: 'File',
       submenu: [
+        {
+          // An Untitled scratch file in a new tab (src/main/scratches.ts).
+          label: 'New Tab',
+          accelerator: 'CmdOrCtrl+T',
+          click: () => sendAction('new-tab')
+        },
+        {
+          // ...or in a window of its own.
+          label: 'New Window',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => newWindow()
+        },
+        { type: 'separator' },
         {
           label: 'Open Folder…',
           click: () => sendAction('open-folder')

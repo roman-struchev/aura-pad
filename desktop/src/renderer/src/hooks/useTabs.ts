@@ -4,6 +4,7 @@ import { alertDialog, confirmDialog } from '../lib/dialogs'
 import { isExtensionPath } from '../../../shared/extensionTab'
 import { isImagePath, isMarkdownPath } from '../lib/fileType'
 import { modelUri } from '../lib/modelUri'
+import { isScratchPath } from '../lib/scratch'
 
 export type OpenTab = {
   path: string
@@ -63,7 +64,10 @@ export function useTabs(
   settingsLoaded: boolean,
   isPathShared?: (path: string) => boolean,
   stopSharing?: (path: string) => void,
-  ownsSession = true
+  ownsSession = true,
+  // Where Cmd+T's Untitled scratch files live (WindowInit.scratchDir); null
+  // until main has said.
+  scratchDir: string | null = null
 ) {
   const [tabs, setTabs] = useState<OpenTab[]>([])
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null)
@@ -399,10 +403,17 @@ export function useTabs(
   // Always a functional update, so bulk closes (which call this in a loop,
   // each iteration awaiting a possible confirm dialog first) can't clobber
   // each other by acting on a stale `tabs` snapshot from render time.
-  const removeTabFromState = (path: string): void => {
+  //
+  // `discard` is false only when the tab is moving to another window rather
+  // than closing: an empty Untitled scratch that is closed is deleted (main
+  // re-checks it is empty on disk), and so has nothing to reopen.
+  const removeTabFromState = (path: string, discard = true): void => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    const discarded = discard && !!tab && tab.content === '' && isScratchPath(path, scratchDir)
+    if (discarded) window.api.discardScratch(path)
     setTabs((prev) => prev.filter((t) => t.path !== path))
     closedStackRef.current = closedStackRef.current.filter((p) => p !== path)
-    closedStackRef.current.push(path)
+    if (!discarded) closedStackRef.current.push(path)
     if (closedStackRef.current.length > CLOSED_STACK_LIMIT) closedStackRef.current.shift()
 
     // Monaco keeps every path's model alive for the life of the app (so
@@ -423,10 +434,10 @@ export function useTabs(
   // The part of closing that isn't the question: drop the tab and move the
   // selection to a sensible neighbour. Shared with detachTab, which has
   // nothing to confirm - the file is written and reopened, not discarded.
-  const dropTab = (path: string): void => {
+  const dropTab = (path: string, discard = true): void => {
     const currentTabs = tabsRef.current
     const idx = currentTabs.findIndex((t) => t.path === path)
-    removeTabFromState(path)
+    removeTabFromState(path, discard)
 
     if (activeTabPath === path) {
       const filtered = currentTabs.filter((t) => t.path !== path)
@@ -462,8 +473,24 @@ export function useTabs(
     } else {
       window.api.openInNewWindow([path])
     }
-    dropTab(path)
+    dropTab(path, false)
     return true
+  }
+
+  // Save As… on an Untitled scratch tab: flush the buffer, let main ask where
+  // and move the file there, then follow it with the tab - the same remap a
+  // rename in the tree does, so the editor picks up the new name's language.
+  const saveScratchAs = async (path: string): Promise<void> => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    if (!tab || !isScratchPath(path, scratchDir)) return
+    if (!tab.isSaved && !(await writeTab(path, tab.content))) return
+    const result = await window.api.saveScratchAs(path)
+    if (!result) return
+    if (result.error || !result.newPath) {
+      await alertDialog(result.error || 'Could not save the file.')
+      return
+    }
+    remapTabPaths(path, result.newPath)
   }
 
   const detachTab = (path: string): Promise<boolean> => moveTabToWindow(path, false)
@@ -852,6 +879,7 @@ export function useTabs(
     reorderTab,
     detachTab,
     returnTab,
+    saveScratchAs,
     handleSave,
     saveAllDirtyFileTabs,
     handleEditorChange,

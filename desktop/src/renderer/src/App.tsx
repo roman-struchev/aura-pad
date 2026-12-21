@@ -61,6 +61,7 @@ import type { HttpRequestSpec } from '../../shared/http'
 import { TranslatePopup } from './components/TranslatePopup'
 import { DialogHost } from './components/DialogHost'
 import { alertDialog } from './lib/dialogs'
+import { isScratchPath } from './lib/scratch'
 import { useStableCallback } from './lib/useStableCallback'
 import { findRepoForRoot } from './lib/repoForRoot'
 import {
@@ -159,6 +160,7 @@ function App(): React.JSX.Element {
   // tree, no git panel, no terminal. Those all belong to the main window,
   // which is also where the tab goes when it is pushed back.
   const isLeanWindow = windowInit !== null && !windowInit.primary
+  const scratchDir = windowInit?.scratchDir ?? null
   // The menu-action handler subscribes once, so it reads this through a ref
   // like it does the tabs themselves.
   const isLeanWindowRef = useRef(isLeanWindow)
@@ -168,7 +170,8 @@ function App(): React.JSX.Element {
     settingsLoaded && windowInit !== null,
     workTogether.isSharing,
     workTogether.stop,
-    windowInit?.primary ?? true
+    windowInit?.primary ?? true,
+    scratchDir
   )
   // Lets a resumed session whose model didn't exist yet at reconnect time
   // (the tab wasn't open, or wasn't the active one) bind to it once it
@@ -429,6 +432,10 @@ function App(): React.JSX.Element {
       // Extension tabs (ext://...) are synthetic, not real files, so they
       // never belong in the "Recently Opened (Outside)" list.
       if (isExtensionPath(tabPath)) continue
+      // Untitled scratches (Cmd+T) live in the app's own folder: they are
+      // reached through their tabs, and most are deleted as soon as they are
+      // closed empty - an entry would only point at nothing.
+      if (isScratchPath(tabPath, scratchDir)) continue
       if (isUnderAnyRoot(tabPath, rootPaths)) continue
       // A file inside a listed outside folder is reached through that folder:
       // it gets no entry of its own, it keeps the folder's from ageing out.
@@ -445,10 +452,15 @@ function App(): React.JSX.Element {
       const coveredByFolder = outsideFolderPaths.some(
         (f) => f !== entry.path && isUnderAnyRoot(entry.path, [f])
       )
-      if (isExtensionPath(entry.path) || isUnderAnyRoot(entry.path, rootPaths) || coveredByFolder)
+      if (
+        isExtensionPath(entry.path) ||
+        isScratchPath(entry.path, scratchDir) ||
+        isUnderAnyRoot(entry.path, rootPaths) ||
+        coveredByFolder
+      )
         recentExternalFiles.remove(entry.path)
     }
-  }, [openTabPathsKey, rootPathsKey, outsideFoldersKey, tree.rootsLoaded])
+  }, [openTabPathsKey, rootPathsKey, outsideFoldersKey, tree.rootsLoaded, scratchDir])
   const sidebarWidth = useSidebarWidth(settings.sidebarWidth, settings.sidebarPosition, (w) =>
     updateSetting('sidebarWidth', w)
   )
@@ -625,7 +637,16 @@ function App(): React.JSX.Element {
 
   useWindowLifecycle(tabsRef)
 
+  // Cmd+T: an Untitled scratch file (src/main/scratches.ts) in a new tab of
+  // this window. Cmd+N, its new-window twin, is handled by main alone.
+  const openScratchTab = async (): Promise<void> => {
+    const filePath = await window.api.createScratch()
+    if (filePath) tabsRef.current.openTab(filePath)
+    else await alertDialog('Could not create a new file.')
+  }
+
   const menuActions: Record<MenuAction, () => void> = {
+    'new-tab': () => void openScratchTab(),
     'open-folder': () => treeRef.current.handleAddFolder(),
     save: () => tabsRef.current.handleSave(),
     // Context-sensitive: with focus anywhere inside the terminal panel (the
@@ -908,6 +929,63 @@ function App(): React.JSX.Element {
         extras.push({ id: 'read-aloud', label: 'Read Aloud', group: 'Edit', run: startReadAloud })
       }
     }
+    // Selecting occurrences, IDEA-style - the keys are Monaco keybinding rules
+    // (monaco-setup.ts), listed here so they can be found at all.
+    // The editor is read when the command runs, not while the palette
+    // renders - a ref is not render state.
+    if (filePath && !isImagePath(filePath)) {
+      const mac = window.api.platform === 'darwin'
+      const occurrence = (
+        id: string,
+        label: string,
+        command: string,
+        accelerator: string
+      ): Command => ({
+        id,
+        label,
+        group: 'Edit',
+        accelerator,
+        run: () => {
+          const editor = editorInstanceRef.current
+          if (!editor) return
+          editor.focus()
+          editor.trigger('command-palette', command, null)
+        }
+      })
+      extras.push(
+        occurrence(
+          'add-next-occurrence',
+          'Add Selection for Next Occurrence',
+          'editor.action.addSelectionToNextFindMatch',
+          mac ? 'Ctrl+G' : 'Alt+J'
+        ),
+        occurrence(
+          'unselect-occurrence',
+          'Unselect Occurrence',
+          'cursorUndo',
+          mac ? 'Ctrl+Shift+G' : 'Alt+Shift+J'
+        ),
+        occurrence(
+          'select-all-occurrences',
+          'Select All Occurrences',
+          'editor.action.selectHighlights',
+          mac ? 'Ctrl+Mod+G' : 'Ctrl+Alt+Shift+J'
+        )
+      )
+    }
+    // Cmd+N belongs to main (a window is not the renderer's to open), so
+    // this is the palette's own route to the same thing: a scratch file,
+    // torn straight off into a window of its own.
+    extras.push({
+      id: 'new-window',
+      label: 'New Window',
+      group: 'File',
+      accelerator: 'Mod+N',
+      run: async () => {
+        const scratch = await window.api.createScratch()
+        if (scratch) window.api.openInNewWindow([scratch])
+      }
+    })
     extras.push({
       id: 'new-terminal',
       label: 'New Terminal',
@@ -962,6 +1040,8 @@ function App(): React.JSX.Element {
   const handleTabTogglePin = useStableCallback(tabs.togglePin)
   const handleTabDetach = useStableCallback(tabs.detachTab)
   const handleTabReturn = useStableCallback(tabs.returnTab)
+  const handleSaveScratchAs = useStableCallback(tabs.saveScratchAs)
+  const isScratchTab = useStableCallback((path: string) => isScratchPath(path, scratchDir))
   const handleTabReorder = useStableCallback(tabs.reorderTab)
   // Replace-in-files must not touch a file whose tab still holds unsaved
   // edits: that tab's next autosave would write the pre-replacement buffer
@@ -1065,6 +1145,8 @@ function App(): React.JSX.Element {
             rootPaths={tree.rootNodes.map((r) => r.path)}
             reorderTab={handleTabReorder}
             isPathShared={workTogether.isSharing}
+            isScratch={isScratchTab}
+            saveScratchAs={handleSaveScratchAs}
           />
         }
       />

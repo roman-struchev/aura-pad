@@ -23,6 +23,10 @@ import type { PathListingResult } from './pathMatch'
 // tab strip and the editor, and its tabs can be pushed back here.
 export interface WindowInit {
   primary: boolean
+  // Where Cmd+T / Cmd+N scratch files live (src/main/scratches.ts): the
+  // renderer keeps them out of the Recently Opened list and offers Save As…
+  // on their tabs.
+  scratchDir: string
 }
 import type { MenuAction } from './menuAction'
 import type { UpdateNotification, UpdateProgress } from './updateNotification'
@@ -157,6 +161,12 @@ export interface InvokeContracts {
   // Whether this window owns the persisted session - see createWindow in
   // src/main/index.ts.
   'get-window-init': { args: []; result: WindowInit }
+  // A fresh empty Untitled-N.txt for Cmd+T - see src/main/scratches.ts. null
+  // if it could not be written.
+  'create-scratch': { args: []; result: string | null }
+  // Save As… on a scratch tab: asks where, then moves the file there. null
+  // when the user cancels the dialog.
+  'save-scratch-as': { args: [path: string]; result: { newPath?: string; error?: string } | null }
   // Write the clipboard's image next to a Markdown file - see
   // src/main/pastedImages.ts.
   'save-pasted-image': { args: [documentPath: string]; result: PastedImageResult }
@@ -346,6 +356,8 @@ export const INVOKE_CHANNELS = {
   writeClipboardFiles: 'clipboard-write-files',
   readClipboardFiles: 'clipboard-read-files',
   getWindowInit: 'get-window-init',
+  createScratch: 'create-scratch',
+  saveScratchAs: 'save-scratch-as',
   savePastedImage: 'save-pasted-image',
   readImageDataUrl: 'read-image-data-url',
   localHistoryList: 'local-history-list',
@@ -419,6 +431,9 @@ export interface SendContracts {
   // last tab any other way.
   'move-tab-to-primary': [path: string]
   'close-window': []
+  // A scratch tab closed with nothing in it: main deletes the file - only if
+  // it is in the scratch folder and empty on disk.
+  'discard-scratch': [path: string]
   'reveal-in-finder': [targetPath: string]
   'confirm-close': []
   'decline-close': []
@@ -437,6 +452,7 @@ export const SEND_CHANNELS = {
   openInNewWindow: 'open-in-new-window',
   moveTabToPrimary: 'move-tab-to-primary',
   closeWindow: 'close-window',
+  discardScratch: 'discard-scratch',
   revealInFinder: 'reveal-in-finder',
   confirmClose: 'confirm-close',
   declineClose: 'decline-close',

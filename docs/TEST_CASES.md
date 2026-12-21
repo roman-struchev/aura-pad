@@ -74,7 +74,7 @@ And two helpers worth reaching for instead of a `sleep`:
 | id | Case | Covers |
 |---|---|---|
 | A1 | Workspace tree | Roots and children render; `node_modules`/dotfiles and `.gitignore` entries stay hidden; folders expand and collapse |
-| A2 | Open, edit, autosave | Clicking a file opens it, the editor mounts, typing reaches disk, the dirty dot clears; an outside edit to a file the app itself saved reaches the tab instead of being silently overwritten by the next autosave (§8) |
+| A2 | Open, edit, autosave | Clicking a file opens it, the editor mounts, typing reaches disk, the dirty dot clears; an outside edit to a file the app itself saved reaches the tab instead of being silently overwritten by the next autosave (§8); IDEA's occurrence keys - `Ctrl+G` adds the next occurrence, `Ctrl+Shift+G` takes the last back, `Ctrl+Cmd+G` selects them all - proven by what typing over the carets writes to disk |
 | A3 | Tabs | Several files open at once, the last opened is active, clicking switches, closing removes, the session is persisted, files from outside a workspace open and are remembered; a crowded strip scrolls, offers the full tab list, and keeps the active tab in view in both directions; the tab menu copies the file's relative path; the empty part of the strip is a drag region (the window can be moved by it) while the tabs themselves are not |
 | A4 | File operations | Create (through the tree's own dialog), duplicate-name refusal, rename, move, move-onto-existing refusal, Cmd+C/Cmd+V copy, Cmd-click multi-select, ⌫ delete with confirmation, the context menu's Copy Path / Copy Relative Path (and Open in Default App being offered, and refused for a path outside the workspaces), the right-click menu staying inside the window with the sidebar docked right (§15), and its text keeping a WCAG-AA contrast ratio in the light theme, at rest and under the mouse |
 | A5 | Text encodings | cp1251 and UTF-16 read and round-trip byte-for-byte; binary files are refused (§1) |
@@ -97,6 +97,7 @@ And two helpers worth reaching for instead of a `sleep`:
 | A22 | Google Tasks: move to another account | Against a mock Tasks API with two planted accounts: a task offers "Move to another account" (hover icon, and right-click opens the same menu), the menu lists only the *other* account's task lists and closes on Escape; picking a list creates the task there with its notes and due date and its subtasks under it in order, then deletes it (and them) from the source, leaving the rest of both accounts untouched, and the row leaves the tab (§8) |
 | A13 | Window lifecycle | A close is not vetoed by a renderer that never announced itself, and the window comes back with its workspace on activate (§2; macOS-only, runs last) |
 | A15 | Detached windows | Tearing a tab off through its context menu opens a second window holding that file, the tab leaves the window it came from, the new window is lean (no tree, no sidebar toggle, but an editor), it does not own the persisted session and says so twice in a row, it can start its own pty, sending the tab back closes it and reopens the file in the main window, and closing its last tab closes it too rather than leaving an empty frame |
+| A26 | New tab, new window (scratch files) | File → New Tab opens `Untitled-1.txt` from the profile's `scratches/` as the active tab, typing autosaves it, it stays out of Recently Opened; a second one is `Untitled-2.txt` and closing it empty deletes the file while the one with text stays; Save As… is offered on a scratch tab and not on a regular one, and (dialog stubbed from main) moves the file and the tab to the chosen path, text included, leaving no Untitled behind; File → New Window opens a lean window holding a fresh scratch, and closing its empty tab closes the window and deletes the file |
 | A14 | Update toast | The available/download-percentage/installing/failed states of the toast, driven by the events main sends during a real update — never clicking Install, which would run the actual installer (§9) |
 
 ---
@@ -543,6 +544,26 @@ build's network.
 | 22.5 | Preview a real, large class diagram (100+ classes) | It renders; the UI may pause while it lays out, but no error about the SVG size for an ordinary diagram |
 | 22.6 | Switch the theme between dark / light / Monokai / Solarized with a diagram previewed, toggling the preview off and on | Dark and Monokai draw it dark, light and Solarized light; the zoom bar and info line stay readable in all four |
 | 22.7 | Open a 15 MB image | The tab says it is too large (15.0 MB, limit 10 MB) and *Open in Default App* opens it in the system viewer |
+
+---
+
+## 23. New tab, new window and the occurrence keys
+
+**Guards:** `src/main/menu.ts`, `src/main/scratches.ts`, `src/main/index.ts`
+(`openScratchWindow`), `src/renderer/src/monaco-setup.ts`
+
+A26 clicks the File menu items from main and stubs the Save As dialog; A2
+injects the occurrence keys into Monaco. What stays manual is the native
+accelerators and the real dialog.
+
+| # | Steps | Expected |
+|---|-------|----------|
+| 23.1 | Press `Cmd+T` with focus in the editor, then in the file tree, then in the terminal | Each time a new `Untitled-N.txt` tab opens in this window |
+| 23.2 | Press `Cmd+N` | A new lean window (tab strip and editor only) opens with its own Untitled tab |
+| 23.3 | Close every window (macOS), then press `Cmd+N`, and separately `Cmd+T` | Each opens the main window again, with the saved session and a new Untitled tab |
+| 23.4 | Type into an Untitled tab, right-click it → Save As…, pick `~/Desktop/x.ts` in the real dialog | The tab becomes `x.ts` with TypeScript highlighting, the text is in the file, no Untitled is left in `scratches/` |
+| 23.5 | Open an Untitled tab in a torn-off window, leave it empty, close the window with its red button, restart the app | The empty Untitled file is gone from `scratches/` after the restart; one with text, still in the session, is kept and reopens |
+| 23.6 | In a file with `foo` on three lines, caret on the first: `Ctrl+G` ×3, `Ctrl+Shift+G` ×1, type | Two of the three are replaced; `Ctrl+Cmd+G` instead selects all three. `Cmd+D` still starts dictation, `Cmd+L` still opens Go to Line |
 
 ---
 

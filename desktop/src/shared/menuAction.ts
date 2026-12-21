@@ -1,4 +1,5 @@
 export type MenuAction =
+  | 'new-tab'
   | 'open-folder'
   | 'save'
   | 'close-tab'

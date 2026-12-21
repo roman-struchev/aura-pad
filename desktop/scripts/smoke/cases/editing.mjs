@@ -154,5 +154,65 @@ export default {
       'and the banner goes away',
       await waitFor(`!document.querySelector('[data-testid="save-error"]')`, { timeoutMs: 5000 })
     )
+
+    // Selecting occurrences with IntelliJ IDEA's keys (Cmd+D is dictation's):
+    // Ctrl+G adds the next one, Ctrl+Shift+G takes the last back, Ctrl+Cmd+G
+    // takes them all (Alt+J / Alt+Shift+J / Ctrl+Alt+Shift+J off macOS).
+    // What is typed over the selections, read back from disk, is the proof.
+    // CDP modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8.
+    const mac = (await cdp.evaluate('window.api.platform')) === 'darwin'
+    const [nextKey, nextMods] = mac ? ['g', 2] : ['j', 1]
+    const unselectMods = mac ? 2 | 8 : 1 | 8
+    const [allKey, allMods] = mac ? ['g', 2 | 4] : ['j', 2 | 1 | 8]
+    const letter = (k, mods) =>
+      ui.key(k, `Key${k.toUpperCase()}`, k.toUpperCase().charCodeAt(0), mods)
+
+    const occ = path.join(ws, 'occurrences.txt')
+    fs.writeFileSync(occ, 'foo one\nfoo two\nfoo three\n')
+    check('a file to select occurrences in opens', await ui.openFile(occ))
+    await ui.focusEditor()
+    await letter(nextKey, nextMods) // the word under the caret
+    await letter(nextKey, nextMods) // + line 2
+    await letter(nextKey, nextMods) // + line 3
+    await letter(nextKey, unselectMods) // - line 3 again
+    await cdp.send('Input.insertText', { text: 'bar' })
+    check(
+      'add next occurrence twice, unselect once: two of three replaced',
+      await waitFor(
+        `window.api.readFile(${JSON.stringify(occ)}).then((r) => r.content === 'bar one\\nbar two\\nfoo three\\n')`,
+        { timeoutMs: 10_000 }
+      ),
+      JSON.stringify(read('occurrences.txt'))
+    )
+
+    const all = path.join(ws, 'all-occurrences.txt')
+    fs.writeFileSync(all, 'zz one\nzz two\nzz three\n')
+    check('a second one opens', await ui.openFile(all))
+    await ui.focusEditor()
+    await letter(allKey, allMods)
+    await cdp.send('Input.insertText', { text: 'yy' })
+    check(
+      'select all occurrences replaces every one',
+      await waitFor(
+        `window.api.readFile(${JSON.stringify(all)}).then((r) => r.content === 'yy one\\nyy two\\nyy three\\n')`,
+        { timeoutMs: 10_000 }
+      ),
+      JSON.stringify(read('all-occurrences.txt'))
+    )
+    // Leave the strip as it was: A3 expects its first tabs to fit...
+    for (const label of ['all-occurrences.txt', 'occurrences.txt']) {
+      await cdp.evaluate(`(() => {
+        const tab = [...document.querySelectorAll('[data-tab-path]')]
+          .find((t) => t.innerText.startsWith(${JSON.stringify(label)}))
+        tab?.scrollIntoView({ inline: 'nearest' })
+        return !!tab
+      })()`)
+      await ui.closeTab(label)
+      await sleep(200)
+    }
+    // ...and the workspace too: later cases click rows in a tree that would
+    // otherwise be two rows taller.
+    fs.rmSync(occ, { force: true })
+    fs.rmSync(all, { force: true })
   }
 }

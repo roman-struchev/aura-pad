@@ -39,6 +39,7 @@ interface MenuCommand {
 const hasFile = (env: CommandEnv): boolean => !!env.activePath
 
 const MENU_COMMANDS: MenuCommand[] = [
+  { action: 'new-tab', label: 'New Tab', group: 'File', accelerator: 'Mod+T' },
   { action: 'open-folder', label: 'Open Folder…', group: 'File' },
   { action: 'save', label: 'Save', group: 'File', accelerator: 'Mod+S', when: hasFile },
   { action: 'close-tab', label: 'Close Tab', group: 'File', accelerator: 'Mod+W', when: hasFile },

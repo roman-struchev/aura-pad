@@ -28,6 +28,9 @@ interface TabBarProps {
   rootPaths: string[]
   reorderTab: (sourcePath: string, targetPath: string) => void
   isPathShared?: (path: string) => boolean
+  // Untitled scratch tabs (Cmd+T) get Save As… in their context menu.
+  isScratch?: (path: string) => boolean
+  saveScratchAs?: (path: string) => void
 }
 
 // Breathing room kept between the active tab and the edge it was scrolled to,
@@ -60,7 +63,9 @@ export const TabBar: React.FC<TabBarProps> = ({
   showHistory,
   rootPaths,
   reorderTab,
-  isPathShared
+  isPathShared,
+  isScratch,
+  saveScratchAs
 }) => {
   const [draggedTab, setDraggedTab] = useState<string | null>(null)
   const [dragOverTab, setDragOverTab] = useState<string | null>(null)
@@ -349,6 +354,11 @@ export const TabBar: React.FC<TabBarProps> = ({
           onTogglePin={() => togglePin(contextMenu.path)}
           onDetach={() => detachTab(contextMenu.path)}
           onShowHistory={() => showHistory(contextMenu.path)}
+          onSaveAs={
+            saveScratchAs && isScratch?.(contextMenu.path)
+              ? () => saveScratchAs(contextMenu.path)
+              : undefined
+          }
           canShowHistory={!extensionTabInfo(contextMenu.path) && !isImagePath(contextMenu.path)}
           filePath={extensionTabInfo(contextMenu.path) ? null : contextMenu.path}
           rootPaths={rootPaths}
