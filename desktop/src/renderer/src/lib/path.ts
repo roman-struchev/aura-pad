@@ -4,7 +4,9 @@ export function dirname(path: string): string {
 
 // The file's own name, with no directory in front of it.
 export function basename(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1)
+  // A Windows path has no forward slash; elsewhere a backslash is just a
+  // character a name may contain.
+  return path.slice(path.lastIndexOf(path.includes('/') ? '/' : '\\') + 1)
 }
 
 export function isUnderAnyRoot(filePath: string, rootPaths: string[]): boolean {

@@ -627,7 +627,14 @@ export async function deletePaths(targetPaths: string[]): Promise<PathsOpResult>
   }
 }
 
-export async function movePath(sourcePath: string, targetDirPath: string): Promise<PathOpResult> {
+export async function movePath(
+  sourcePath: string,
+  targetDirPath: string,
+  newName = path.basename(sourcePath)
+): Promise<PathOpResult> {
+  if (!isValidEntryName(newName)) {
+    return { success: false, error: 'Invalid name.' }
+  }
   try {
     const sourceParent = path.dirname(sourcePath)
     if (sourcePath === targetDirPath || sourceParent === targetDirPath) {
@@ -640,7 +647,7 @@ export async function movePath(sourcePath: string, targetDirPath: string): Promi
       return { success: false, error: 'Cannot move a folder into itself or its subfolder' }
     }
 
-    const newPath = path.join(targetDirPath, path.basename(sourcePath))
+    const newPath = path.join(targetDirPath, newName)
     if (fs.existsSync(newPath)) {
       return {
         success: false,

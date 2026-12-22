@@ -46,8 +46,7 @@ export const ScratchNamer: React.FC<Props> = ({
   const initial = isDialog ? fileName : ''
   const [value, setValue] = useState(initial)
   const [error, setError] = useState<string | null>(null)
-  // A rename is under way, or the field was abandoned with Escape: either way
-  // the blur that follows must not submit again.
+  // A rename is under way: the blur that follows must not submit again.
   const settledRef = useRef(false)
   const ownInputRef = useRef<HTMLInputElement>(null)
   const nameRef = inputRef ?? ownInputRef
@@ -132,11 +131,9 @@ export const ScratchNamer: React.FC<Props> = ({
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || isDialog) return
         e.stopPropagation()
-        settledRef.current = true
         setValue(initial)
         setError(null)
         onCancel?.()
-        settledRef.current = false
       }}
     >
       {/* The strip is one line at any width: the types scroll and the button

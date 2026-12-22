@@ -643,17 +643,13 @@ function App(): React.JSX.Element {
   // Put the cursor into this file's text as soon as the editor shows it: a new
   // file is for typing into, wherever focus was when it was asked for. An
   // object, so asking for the same path again is a new request.
-  // `view` puts the cursor and scroll back where they were in the file this
-  // one is a rename of: a new path is a new model, which starts at the top.
-  type FocusRequest = { path: string; view?: monaco.editor.ICodeEditorViewState | null }
-  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null)
-  const handledFocusRef = useRef<FocusRequest | null>(null)
+  const [focusRequest, setFocusRequest] = useState<{ path: string } | null>(null)
+  const handledFocusRef = useRef<{ path: string } | null>(null)
   useEffect(() => {
     if (!focusRequest || handledFocusRef.current === focusRequest) return
     if (tabs.selectedPath !== focusRequest.path || !mountedEditor) return
     if (mountedEditor.getModel()?.uri.toString() !== modelUri(focusRequest.path).toString()) return
     handledFocusRef.current = focusRequest
-    if (focusRequest.view) mountedEditor.restoreViewState(focusRequest.view)
     mountedEditor.focus()
   }, [focusRequest, tabs.selectedPath, mountedEditor])
 
@@ -684,11 +680,18 @@ function App(): React.JSX.Element {
     focusEditor: boolean
   ): Promise<string | null> => {
     const wasActive = tabs.selectedPath === path
-    const view = wasActive ? mountedEditor?.saveViewState() : null
     const result = await tabs.renameScratch(path, name)
     if ('error' in result) return result.error
-    if (result.newPath !== path) recentExternalFiles.remove(path)
-    if (focusEditor && wasActive) setFocusRequest({ path: result.newPath, view })
+    if (result.newPath !== path) {
+      recentExternalFiles.remove(path)
+      // No tab left to list it from.
+      if (result.closed && !isUntitledScratch(result.newPath, scratchDir)) {
+        recentExternalFiles.touch(result.newPath)
+      }
+      // A strip put away stays away under the new type.
+      setClosedStrips((prev) => (prev.includes(path) ? [...prev, result.newPath] : prev))
+    }
+    if (focusEditor && wasActive) setFocusRequest({ path: result.newPath })
     return null
   }
 
@@ -696,18 +699,15 @@ function App(): React.JSX.Element {
   // file it is open for), or its tab dropped on the tree.
   const [moveScratchPath, setMoveScratchPath] = useState<string | null>(null)
   const canMoveScratch = tree.rootNodes.length > 0
-  const moveScratch = async (path: string, dir: string, name = basename(path)): Promise<void> => {
+  const moveScratch = async (path: string, dir: string, name?: string): Promise<void> => {
     const wasActive = tabs.selectedPath === path
-    const view = wasActive ? mountedEditor?.saveViewState() : null
-    // Before the rename, never after it: a write to the old path would bring
+    // Before the move, never after it: a write to the old path would bring
     // that file back.
     if (!(await tabs.flushTab(path))) return
-    const renamed = await tabs.renameScratch(path, name)
-    if ('error' in renamed) return alertDialog(renamed.error)
-    const newPath = await tree.handleMove(renamed.newPath, dir)
+    const newPath = await tree.handleMove(path, dir, name)
     if (!newPath) return
     recentExternalFiles.remove(path)
-    if (wasActive) setFocusRequest({ path: newPath, view })
+    if (wasActive) setFocusRequest({ path: newPath })
   }
 
   // Cmd+T: an Untitled scratch file (src/main/scratches.ts) in a new tab of
@@ -1123,8 +1123,11 @@ function App(): React.JSX.Element {
   const handleTreeContextMenu = useStableCallback(tree.handleContextMenu)
   const handleTreeCreateNew = useStableCallback(tree.startCreate)
   const handleTreeMove = useStableCallback((sourcePath: string, targetDirPath: string) => {
-    if (isScratchPath(sourcePath, scratchDir)) void moveScratch(sourcePath, targetDirPath)
-    else void tree.handleMove(sourcePath, targetDirPath)
+    if (isScratchPath(sourcePath, scratchDir)) {
+      // Dragged over from another window, the tab is that window's to hand
+      // back; its file is not open here.
+      if (tabs.tabs.some((t) => t.path === sourcePath)) void moveScratch(sourcePath, targetDirPath)
+    } else void tree.handleMove(sourcePath, targetDirPath)
   })
   const handleTreeRowClick = useStableCallback(tree.handleRowClick)
   const handleTreeRunPython = useStableCallback((node: FileNode) => runPythonFile(node.path))

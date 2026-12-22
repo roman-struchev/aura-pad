@@ -92,6 +92,20 @@ export default {
     )
     check('the one with text in it is kept', fs.existsSync(first))
 
+    // Scrolled into view first: by now earlier cases have filled the strip,
+    // and a tab parked past its edge would take the right-click elsewhere.
+    const openContextMenu = async (tabPath) => {
+      await cdp.evaluate(`(() => {
+        document.querySelector(${JSON.stringify(`[data-tab-path="${tabPath}"]`)})
+          ?.scrollIntoView({ inline: 'nearest' })
+        return true
+      })()`)
+      await sleep(150)
+      const rect = await ui.rectOf(`[data-tab-path="${tabPath}"]`)
+      await ui.clickAt(rect.x + 20, rect.cy, { button: 'right' })
+      await sleep(200)
+    }
+
     // --- The name/type strip -------------------------------------------------
     const stripShown = `!!document.querySelector('[data-testid="scratch-strip"]')`
     const nameField = `document.querySelector('[data-testid="scratch-strip"] input')`
@@ -194,7 +208,13 @@ export default {
       `(document.querySelector('[data-testid="scratch-strip"] [aria-label="Hide"]').click(), true)`
     )
     check('the ✕ hides the strip', await waitFor(`!(${stripShown})`))
-    await ui.closeTab('Untitled-2.txt')
+    await openContextMenu(second)
+    await ui.clickButton('Rename…')
+    await ui.click('[data-testid="scratch-rename"] [data-scratch-type="yaml"]')
+    await isActive(scratch('Untitled-2.yaml'))
+    await sleep(300)
+    check('and a new type does not bring it back', !(await cdp.evaluate(stripShown)))
+    await ui.closeTab('Untitled-2.yaml')
     await sleep(400)
 
     // Left with a click into the text, a typed name still counts.
@@ -209,21 +229,68 @@ export default {
     await sleep(800)
     check('a named file closed empty is kept', fs.existsSync(scratch('kept.sql')))
 
-    // --- Save As… ----------------------------------------------------------
-    // Only scratch tabs offer it; the native dialog is stubbed from main.
-    // Scrolled into view first: by now earlier cases have filled the strip,
-    // and a tab parked past its edge would take the right-click elsewhere.
-    const openContextMenu = async (tabPath) => {
-      await cdp.evaluate(`(() => {
-        document.querySelector(${JSON.stringify(`[data-tab-path="${tabPath}"]`)})
-          ?.scrollIntoView({ inline: 'nearest' })
-        return true
-      })()`)
-      await sleep(150)
-      const rect = await ui.rectOf(`[data-tab-path="${tabPath}"]`)
-      await ui.clickAt(rect.x + 20, rect.cy, { button: 'right' })
+    // The same with text in it, clicking a line: the cursor is where the click
+    // put it, and what is typed next lands there.
+    const startWith = async (text) => {
+      await clickMenu('New Tab')
+      await isActive(second)
+      await waitFor(inEditor, { timeoutMs: 5000 })
+      await cdp.send('Input.insertText', { text })
       await sleep(200)
     }
+    const typeInNameField = async (text) => {
+      await cdp.evaluate(`(${nameField}.focus(), true)`)
+      await cdp.send('Input.insertText', { text })
+    }
+    await startWith('l1\nl2\nl3\nl4')
+    await typeInNameField('clicked')
+    const editorRect = await ui.rectOf('.monaco-editor')
+    await ui.clickAt(editorRect.x + 90, editorRect.y + 6 + 18 * 1.5)
+    await isActive(scratch('clicked.txt'))
+    await sleep(500)
+    await cdp.send('Input.insertText', { text: 'X' })
+    check(
+      'typing goes on where the click was',
+      await waitFor(
+        `window.api.readFile(${JSON.stringify(scratch('clicked.txt'))}).then((r) => r.content === 'l1\\nl2X\\nl3\\nl4')`,
+        { timeoutMs: 8000 }
+      ),
+      JSON.stringify(fs.readFileSync(scratch('clicked.txt'), 'utf-8'))
+    )
+    await ui.closeTab('clicked.txt')
+    await sleep(300)
+
+    // Name typed, then straight to the tab's ✕: the note must stay reachable.
+    await startWith('important')
+    await sleep(1500)
+    await typeInNameField('closed at once')
+    await ui.closeTab('Untitled-2.txt')
+    check(
+      'a file named while its tab closes is in Recently Opened',
+      await waitFor(
+        `window.api.getRecentExternalFiles().then((l) => l.some((e) => e.path === ${JSON.stringify(scratch('closed at once.txt'))}))`,
+        { timeoutMs: 5000 }
+      )
+    )
+    await waitFor(
+      `window.api.getOpenTabs().then((s) => !s.paths.some((p) => p.endsWith('/Untitled-2.txt') || p.endsWith('/closed at once.txt')))`,
+      { timeoutMs: 5000 }
+    )
+    await clickMenu('Reopen Closed Tab')
+    check('and Reopen Closed Tab finds it', await isActive(scratch('closed at once.txt')))
+    await ui.closeTab('closed at once.txt')
+    await sleep(300)
+
+    await startWith('')
+    await pickType('md')
+    await isActive(secondMd)
+    await typeName('readme')
+    check('"readme" keeps the picked type', await isActive(scratch('readme.md')))
+    await ui.closeTab('readme.md')
+    await sleep(300)
+
+    // --- Save As… ----------------------------------------------------------
+    // Only scratch tabs offer it; the native dialog is stubbed from main.
     await ui.openFile(`${ws}/notes.txt`)
     await openContextMenu(`${ws}/notes.txt`)
     check('the tab context menu opens', await ui.buttonExists('Copy Path'))
@@ -309,6 +376,38 @@ export default {
     )
     await ui.closeTab('moved.txt')
     await sleep(300)
+
+    // A name taken among the scratch files says nothing about the project.
+    await startWith('second note')
+    await openContextMenu(second)
+    await ui.clickButton('Move to Project…')
+    await waitFor(`document.activeElement === ${picker}?.querySelector('input')`)
+    await cdp.send('Input.insertText', { text: 'inbdeep' })
+    await setMoveName('kept.sql')
+    check(
+      'a name used only in the scratch folder is free in a project',
+      await waitFor(
+        `window.api.getOpenTabs().then((s) => (s.activeTabPath || '').endsWith('/inbox/deep/kept.sql'))`,
+        { timeoutMs: 8000 }
+      )
+    )
+    await ui.closeTab('kept.sql')
+    await sleep(300)
+
+    // A scratch from another window's tab strip is not this window's to move.
+    await cdp.evaluate(`(() => {
+      const row = [...document.querySelectorAll('[data-tree-row]')].find((r) => r.dataset.path.endsWith('/inbox'))
+      const dataTransfer = new DataTransfer()
+      dataTransfer.setData('application/x-aura-path', ${JSON.stringify(scratch('readme.md'))})
+      row.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }))
+      return true
+    })()`)
+    await sleep(500)
+    check(
+      'a scratch not open here is left alone, without an error',
+      fs.existsSync(scratch('readme.md')) &&
+        !(await cdp.evaluate(`!!document.querySelector('[role="dialog"]')`))
+    )
 
     // The same by dropping the tab on a folder in the tree.
     await clickMenu('New Tab')

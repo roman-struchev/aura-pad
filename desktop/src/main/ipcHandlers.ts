@@ -342,10 +342,10 @@ function registerWorkspaceIpc(): void {
     return paths
   })
 
-  handleInvoke('move-path', async (sourcePath, targetDirPath) => {
+  handleInvoke('move-path', async (sourcePath, targetDirPath, newName) => {
     const denial = pathDenial(sourcePath, targetDirPath)
     if (denial) return { success: false, error: denial }
-    const result = await movePath(sourcePath, targetDirPath)
+    const result = await movePath(sourcePath, targetDirPath, newName)
     if (result.success) setupWatchers()
     return result
   })

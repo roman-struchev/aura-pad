@@ -153,7 +153,10 @@ export interface InvokeContracts {
   }
   'copy-paths': { args: [sourcePaths: string[], targetDirPath: string]; result: PathsOpResult }
   'delete-paths': { args: [targetPaths: string[]]; result: PathsOpResult }
-  'move-path': { args: [sourcePath: string, targetDirPath: string]; result: PathOpResult }
+  'move-path': {
+    args: [sourcePath: string, targetDirPath: string, newName?: string]
+    result: PathOpResult
+  }
   // File copy/paste against the OS clipboard, so Finder/Explorer and the
   // tree share one clipboard in both directions.
   'clipboard-write-files': { args: [paths: string[]]; result: OpResult }

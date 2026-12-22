@@ -324,9 +324,14 @@ export function useWorkspaceTree(callbacks: UseWorkspaceTreeCallbacks) {
   }
 
   // Resolves to where it went, or null (the reason has been shown).
-  const handleMove = async (sourcePath: string, targetDirPath: string): Promise<string | null> => {
+  // `newName` renames it on the way, in one step.
+  const handleMove = async (
+    sourcePath: string,
+    targetDirPath: string,
+    newName?: string
+  ): Promise<string | null> => {
     if (sourcePath === targetDirPath) return null
-    const result = await window.api.movePath(sourcePath, targetDirPath)
+    const result = await window.api.movePath(sourcePath, targetDirPath, newName)
     if (!result.success || !result.newPath) {
       if (result.error) await alertDialog(result.error)
       return null

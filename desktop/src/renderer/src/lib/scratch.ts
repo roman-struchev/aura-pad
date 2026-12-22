@@ -1,7 +1,6 @@
 import { untitledNumber } from '../../../shared/scratchName'
 import { isImagePath } from './fileType'
-
-const fileName = (filePath: string): string => filePath.split(/[\\/]/).pop() ?? filePath
+import { basename } from './path'
 
 // Whether a tab is one of the scratch files Cmd+T / Cmd+N create: a file
 // directly inside the scratch folder main reports in WindowInit (see
@@ -15,7 +14,7 @@ export function isScratchPath(filePath: string | null, scratchDir: string | null
 
 // A scratch still under the name it was created with, whatever its type.
 export function isUntitledScratch(filePath: string | null, scratchDir: string | null): boolean {
-  return isScratchPath(filePath, scratchDir) && untitledNumber(fileName(filePath!)) !== null
+  return isScratchPath(filePath, scratchDir) && untitledNumber(basename(filePath!)) !== null
 }
 
 // The types offered with one click: few enough to fit one row beside the name
@@ -31,9 +30,9 @@ export const SCRATCH_TYPES: { ext: string; label: string }[] = [
   { ext: 'http', label: 'HTTP' }
 ]
 
-// Names that are complete without an extension.
-const BARE_NAME =
-  /^(dockerfile|makefile|jenkinsfile|procfile|gemfile|rakefile|vagrantfile|license|readme)$/i
+// Names that are complete without an extension. Not "readme": with Markdown
+// picked, that means readme.md.
+const BARE_NAME = /^(dockerfile|makefile|jenkinsfile|procfile|gemfile|rakefile|vagrantfile)$/i
 
 // An extension has a letter in it: "release 1.2" is a name with a dot, not a
 // file of type "2".
