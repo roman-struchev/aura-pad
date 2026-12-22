@@ -5,6 +5,7 @@ import ignore, { type Ignore } from 'ignore'
 import { readConfigFile, writeConfigFile } from './configFile'
 import { loadOutsideFolders } from './recentExternalFiles'
 import { decodeFileBuffer, remapEncodingPaths } from './encoding'
+import { isScratchPath, moveScratchTo } from './scratches'
 import type { FileNode } from '../shared/fileNode'
 import type { SearchResponse, SearchResult } from '../shared/searchResult'
 import { buildIncludeMatcher, buildSearchRegex, type SearchOptions } from '../shared/searchQuery'
@@ -646,7 +647,10 @@ export async function movePath(sourcePath: string, targetDirPath: string): Promi
         error: 'A file or folder with this name already exists in the destination'
       }
     }
-    fs.renameSync(sourcePath, newPath)
+    // A scratch leaves the app's own folder, so its project may well be on
+    // another volume, where a plain rename fails.
+    if (isScratchPath(sourcePath)) moveScratchTo(sourcePath, newPath)
+    else fs.renameSync(sourcePath, newPath)
     remapEncodingPaths(sourcePath, newPath)
 
     // Keep workspace roots in sync if a root folder was moved

@@ -4,7 +4,8 @@ import { alertDialog, confirmDialog } from '../lib/dialogs'
 import { isExtensionPath } from '../../../shared/extensionTab'
 import { isImagePath, isMarkdownPath } from '../lib/fileType'
 import { modelUri } from '../lib/modelUri'
-import { isScratchPath } from '../lib/scratch'
+import { isScratchPath, isUntitledScratch, scratchNameProblem } from '../lib/scratch'
+import { basename } from '../lib/path'
 
 export type OpenTab = {
   path: string
@@ -409,7 +410,7 @@ export function useTabs(
   // re-checks it is empty on disk), and so has nothing to reopen.
   const removeTabFromState = (path: string, discard = true): void => {
     const tab = tabsRef.current.find((t) => t.path === path)
-    const discarded = discard && !!tab && tab.content === '' && isScratchPath(path, scratchDir)
+    const discarded = discard && !!tab && tab.content === '' && isUntitledScratch(path, scratchDir)
     if (discarded) window.api.discardScratch(path)
     setTabs((prev) => prev.filter((t) => t.path !== path))
     closedStackRef.current = closedStackRef.current.filter((p) => p !== path)
@@ -480,17 +481,47 @@ export function useTabs(
   // Save As… on an Untitled scratch tab: flush the buffer, let main ask where
   // and move the file there, then follow it with the tab - the same remap a
   // rename in the tree does, so the editor picks up the new name's language.
-  const saveScratchAs = async (path: string): Promise<void> => {
+  // Resolves to whether the file moved.
+  const saveScratchAs = async (path: string): Promise<boolean> => {
     const tab = tabsRef.current.find((t) => t.path === path)
-    if (!tab || !isScratchPath(path, scratchDir)) return
-    if (!tab.isSaved && !(await writeTab(path, tab.content))) return
+    if (!tab || !isScratchPath(path, scratchDir)) return false
+    if (!tab.isSaved && !(await writeTab(path, tab.content))) return false
     const result = await window.api.saveScratchAs(path)
-    if (!result) return
+    if (!result) return false
     if (result.error || !result.newPath) {
       await alertDialog(result.error || 'Could not save the file.')
-      return
+      return false
     }
     remapTabPaths(path, result.newPath)
+    return true
+  }
+
+  // Before its file moves: a dirty buffer written now is not written later, to
+  // the path the file has left.
+  const flushTab = async (path: string): Promise<boolean> => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    return !tab || tab.isSaved || writeTab(path, tab.content)
+  }
+
+  // A new name or type for a scratch, in place - the strip in an empty one and
+  // Rename… in its tab's menu. The buffer is flushed first: an autosave still
+  // armed for the old path would bring that file back.
+  const renameScratch = async (
+    path: string,
+    name: string
+  ): Promise<{ newPath: string } | { error: string }> => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    if (!tab || !isScratchPath(path, scratchDir)) return { error: 'This tab is not a new file.' }
+    if (name === basename(path)) return { newPath: path }
+    const problem = scratchNameProblem(name)
+    if (problem) return { error: problem }
+    if (!(await flushTab(path))) return { error: 'Could not save the file.' }
+    const result = await window.api.renamePath(path, name)
+    if (!result.success || !result.newPath) {
+      return { error: result.error || 'Could not rename the file.' }
+    }
+    remapTabPaths(path, result.newPath)
+    return { newPath: result.newPath }
   }
 
   const detachTab = (path: string): Promise<boolean> => moveTabToWindow(path, false)
@@ -880,6 +911,8 @@ export function useTabs(
     detachTab,
     returnTab,
     saveScratchAs,
+    renameScratch,
+    flushTab,
     handleSave,
     saveAllDirtyFileTabs,
     handleEditorChange,

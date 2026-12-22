@@ -55,8 +55,14 @@ curl -fsSL https://raw.githubusercontent.com/roman-struchev/aura-pad/main/script
   tab does — sent back or simply closed — rather than staying behind empty.
 - New tab with `Cmd+T`, new window with `Cmd+N`: an empty *Untitled* file to jot into
   without picking a folder first. It is autosaved in the app's own folder and comes back
-  after a restart; right-click its tab → *Save As…* to move it where it belongs. One you
-  close empty is deleted.
+  after a restart; right-click its tab → *Save As…* to move it where it belongs. A strip
+  over the text offers a type (Markdown, JSON, YAML, …) and a name at any moment, before
+  or after typing; `Cmd+T` again in an empty one goes to the name field. The strip leaves
+  once the file has a name, or by its ✕. *Move to Project…* (in the strip, or the tab's
+  menu) puts it into any folder of an open project, found by typing part of its path;
+  dropping the tab on a folder in the tree does too. *Rename…* in the tab's menu changes
+  the name or type later. An *Untitled* one you close empty is deleted; one you named is
+  kept, and listed in Recently Opened.
 - Select occurrences the IntelliJ IDEA way: `Ctrl+G` adds the next occurrence of the
   selection (or of the word under the caret), `Ctrl+Shift+G` takes the last one back,
   `Ctrl+Cmd+G` selects them all — then type once to edit every one. (`Cmd+D`, VS Code's

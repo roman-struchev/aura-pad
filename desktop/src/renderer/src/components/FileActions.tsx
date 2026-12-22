@@ -6,6 +6,7 @@ import {
   Code2,
   Crosshair,
   Eye,
+  FolderInput,
   Loader2,
   Mic,
   Play,
@@ -45,6 +46,8 @@ interface FileActionsProps {
   voice: ReturnType<typeof useVoiceInput>
   readAloud: ReturnType<typeof useReadAloud>
   onRevealActiveFile: () => void
+  // Only for a scratch file, with a project open to move it to.
+  onMoveToProject?: () => void
   onRunPython: () => void
   onRunHttp: () => void
   onFormatDocument: () => void
@@ -83,6 +86,7 @@ export const FileActions: React.FC<FileActionsProps> = ({
   voice,
   readAloud,
   onRevealActiveFile,
+  onMoveToProject,
   onRunPython,
   onRunHttp,
   onFormatDocument,
@@ -117,6 +121,16 @@ export const FileActions: React.FC<FileActionsProps> = ({
           colorClassName={muted}
         >
           <Crosshair size={iconSize} />
+        </ToolbarButton>
+      )}
+      {onMoveToProject && (
+        <ToolbarButton
+          dense={compact}
+          onClick={onMoveToProject}
+          title="Move to Project…"
+          colorClassName={muted}
+        >
+          <FolderInput size={iconSize} />
         </ToolbarButton>
       )}
       {isPythonPath(selectedPath) && (

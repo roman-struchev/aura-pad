@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import clsx from 'clsx'
 import { X, Pin, Share2, ChevronDown } from 'lucide-react'
 import type { OpenTab } from '../hooks/useTabs'
+import { DRAG_PATH_MIME } from './FileTree'
 import { TabContextMenu } from './TabContextMenu'
 import { ContextMenu, ContextMenuItem } from './ContextMenu'
 import { extensionTabInfo } from '../lib/extensions'
@@ -28,9 +29,12 @@ interface TabBarProps {
   rootPaths: string[]
   reorderTab: (sourcePath: string, targetPath: string) => void
   isPathShared?: (path: string) => boolean
-  // Untitled scratch tabs (Cmd+T) get Save As… in their context menu.
+  // Scratch tabs (Cmd+T) get Save As… and Rename… in their context menu.
   isScratch?: (path: string) => boolean
   saveScratchAs?: (path: string) => void
+  renameScratch?: (path: string) => void
+  // Undefined with no project open.
+  moveScratch?: (path: string) => void
 }
 
 // Breathing room kept between the active tab and the edge it was scrolled to,
@@ -65,7 +69,9 @@ export const TabBar: React.FC<TabBarProps> = ({
   reorderTab,
   isPathShared,
   isScratch,
-  saveScratchAs
+  saveScratchAs,
+  renameScratch,
+  moveScratch
 }) => {
   const [draggedTab, setDraggedTab] = useState<string | null>(null)
   const [dragOverTab, setDragOverTab] = useState<string | null>(null)
@@ -193,7 +199,13 @@ export const TabBar: React.FC<TabBarProps> = ({
                   setOverflowMenu(null)
                   setContextMenu({ x: e.clientX, y: e.clientY, path: tab.path })
                 }}
-                onDragStart={() => setDraggedTab(tab.path)}
+                onDragStart={(e) => {
+                  setDraggedTab(tab.path)
+                  // A scratch can be dropped on a folder in the tree, like a
+                  // file dragged there from another folder. Only a scratch:
+                  // for a project's own file a stray drop would move it.
+                  if (isScratch?.(tab.path)) e.dataTransfer.setData(DRAG_PATH_MIME, tab.path)
+                }}
                 onDragEnd={(e) => {
                   const wasDragged = draggedTab
                   setDraggedTab(null)
@@ -357,6 +369,16 @@ export const TabBar: React.FC<TabBarProps> = ({
           onSaveAs={
             saveScratchAs && isScratch?.(contextMenu.path)
               ? () => saveScratchAs(contextMenu.path)
+              : undefined
+          }
+          onMoveToProject={
+            moveScratch && isScratch?.(contextMenu.path)
+              ? () => moveScratch(contextMenu.path)
+              : undefined
+          }
+          onRename={
+            renameScratch && isScratch?.(contextMenu.path)
+              ? () => renameScratch(contextMenu.path)
               : undefined
           }
           canShowHistory={!extensionTabInfo(contextMenu.path) && !isImagePath(contextMenu.path)}

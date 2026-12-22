@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
+import { untitledNumber } from '../shared/scratchName'
 
 // Scratch files: what Cmd+T (a new tab) and Cmd+N (a new window) open.
 //
@@ -9,8 +10,9 @@ import path from 'path'
 // rather than an in-memory buffer that would need its own unsaved-changes,
 // session-restore and local-history story. It is saved like any other file,
 // survives a restart, and Save As… (the tab's context menu) moves it out to
-// where it belongs. One that is closed empty is deleted: nobody wants a
-// folder of blank Untitled files.
+// where it belongs. The strip in an empty one renames it in place, for a type
+// or a name (rename-path, like any file). An Untitled that is closed empty is
+// deleted: nobody wants a folder of blank ones. One the user named is kept.
 //
 // userData is already a path the renderer may act on (see pathAccess), so
 // nothing here needs a grant.
@@ -19,23 +21,22 @@ export function scratchDir(): string {
   return path.join(app.getPath('userData'), 'scratches')
 }
 
-const SCRATCH_NAME = /^Untitled-(\d+)\.txt$/
-
 export function isScratchPath(filePath: string): boolean {
   return typeof filePath === 'string' && path.dirname(path.resolve(filePath)) === scratchDir()
 }
 
 // The lowest free number, so closing Untitled-1 empty and pressing Cmd+T
-// again gives Untitled-1 back rather than counting up forever.
+// again gives Untitled-1 back rather than counting up forever. Free means
+// under any extension: Untitled-1.json still is Untitled-1, and changing the
+// type of a second one must not run into it.
 export function createScratchFile(): string {
   const dir = scratchDir()
   fs.mkdirSync(dir, { recursive: true })
   const taken = new Set(
     fs
       .readdirSync(dir)
-      .map((name) => SCRATCH_NAME.exec(name)?.[1])
-      .filter((n): n is string => n !== undefined)
-      .map(Number)
+      .map(untitledNumber)
+      .filter((n) => n !== null)
   )
   let n = 1
   while (taken.has(n)) n++
@@ -45,10 +46,10 @@ export function createScratchFile(): string {
   return filePath
 }
 
-// Only an empty file directly in the scratch folder - whatever the renderer
+// Only an empty Untitled file directly in the scratch folder - whatever the renderer
 // asks, this can't delete anything else.
 export function discardScratchIfEmpty(filePath: string): void {
-  if (!isScratchPath(filePath)) return
+  if (!isScratchPath(filePath) || untitledNumber(path.basename(filePath)) === null) return
   try {
     if (fs.statSync(filePath).size === 0) fs.unlinkSync(filePath)
   } catch {
