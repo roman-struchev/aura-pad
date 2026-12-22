@@ -91,7 +91,8 @@ mac:
     NSMicrophoneUsageDescription: Application requests access to the device's microphone.
     NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
     NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
-  notarize: false
+  # Uses the APPLE_API_* env vars; without them (local builds) it's skipped.
+  notarize: true
 dmg:
   artifactName: ${name}-${version}.${ext}
 linux:

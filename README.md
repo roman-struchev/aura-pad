@@ -17,8 +17,8 @@ curl -fsSL https://raw.githubusercontent.com/roman-struchev/aura-pad/main/script
 **Windows** — download the `-setup.exe` from the
 [latest release](https://github.com/roman-struchev/aura-pad/releases/latest).
 
-> **macOS:** a `.dmg` downloaded in a browser shows "AuraPad is damaged" (builds aren't
-> notarized yet). Use the command above instead, or run `xattr -cr /Applications/AuraPad.app`.
+On macOS you can also download the `.dmg` from the same page — it is signed and notarized by
+Apple.
 
 ## Highlights
 

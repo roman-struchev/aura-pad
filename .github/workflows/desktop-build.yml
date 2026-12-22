@@ -82,6 +82,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Write notarization API key
+        run: printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+
       - name: Build and Release Electron App
         uses: samuelmeuli/action-electron-builder@v1
         with:
@@ -89,6 +94,21 @@ jobs:
           package_root: desktop
           release: ${{ startsWith(github.ref, 'refs/tags/v') }}
           max_attempts: 3
+          mac_certs: ${{ secrets.MAC_CERTS }}
+          mac_certs_password: ${{ secrets.MAC_CERTS_PASSWORD }}
+        env:
+          APPLE_API_KEY: ${{ runner.temp }}/notary.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+
+      # electron-builder only warns when it skips signing or notarization.
+      # Failing here keeps the release a draft.
+      - name: Verify signature and notarization
+        run: |
+          APP="$(ls -d dist/mac*/AuraPad.app)"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
 
   publish:
     needs: [create-draft, build]

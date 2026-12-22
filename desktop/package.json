@@ -55,7 +55,7 @@
     "clsx": "^2.1.1",
     "dompurify": "^3.4.11",
     "electron": "^43.8.13",
-    "electron-builder": "^26.0.12",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.1",
     "eslint-plugin-react": "^7.37.5",

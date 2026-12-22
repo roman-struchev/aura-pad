@@ -1,9 +1,8 @@
 #!/bin/bash
 # Installs the latest AuraPad release on macOS or Linux.
 #
-# macOS: downloading with curl (instead of a browser) means the app never gets
-# the com.apple.quarantine attribute, so Gatekeeper doesn't block the unsigned
-# build with the "AuraPad is damaged" dialog. Installs into /Applications.
+# macOS: installs into /Applications. Downloading with curl (instead of a
+# browser) means the app never gets the com.apple.quarantine attribute.
 #
 # Linux: installs the AppImage into ~/.local/bin and adds a desktop entry.
 #

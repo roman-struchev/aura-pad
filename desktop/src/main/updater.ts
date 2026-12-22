@@ -12,10 +12,9 @@ const INSTALL_SCRIPT_URL =
 // hear about new releases.
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000
 
-// Squirrel.Mac refuses to install updates into an unsigned app (it validates
-// the downloaded bundle's code signature), and these builds aren't signed -
-// so on macOS the updater only *checks* for a new version and the update is
-// applied by the install script instead (see applyUpdate). Same for Linux
+// On macOS the updater only *checks* for a new version; the update is applied
+// by the install script (see applyUpdate), on purpose, even though builds are
+// signed. Same for Linux
 // installs that aren't AppImage (.deb/snap), which electron-updater can't
 // replace in place either - those get a manual releases-page link.
 const canAutoInstall =
