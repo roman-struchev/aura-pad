@@ -51,7 +51,8 @@ jobs:
 
     strategy:
       matrix:
-        os: [macos-latest]
+        # Not macos-latest: jobs on it timed out waiting for a runner (Dec 2026).
+        os: [macos-15]
 #        os: [macos-latest, ubuntu-latest, windows-latest]
 
     permissions:
