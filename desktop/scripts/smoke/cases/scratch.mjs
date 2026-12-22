@@ -410,10 +410,7 @@ export default {
     )
 
     // The same by dropping the tab on a folder in the tree.
-    await clickMenu('New Tab')
-    await isActive(second)
-    await waitFor(inEditor, { timeoutMs: 5000 })
-    await cdp.send('Input.insertText', { text: 'dropped' })
+    await startWith('dropped')
     const dropped = await cdp.evaluate(`(() => {
       const tab = document.querySelector(${JSON.stringify(`[data-tab-path="${second}"]`)})
       const row = [...document.querySelectorAll('[data-tree-row]')].find((r) => r.dataset.path.endsWith('/inbox'))
@@ -434,8 +431,15 @@ export default {
           `window.api.getOpenTabs().then((s) => (s.activeTabPath || '').endsWith('/inbox/Untitled-2.txt'))`,
           { timeoutMs: 8000 }
         )) &&
-        fs.readFileSync(path.join(ws, 'inbox', 'Untitled-2.txt'), 'utf-8') === 'dropped'
+        // Waited for: on a busy machine the edit reaches the tab after the
+        // drop, and autosave writes it to the new path. Closing before that
+        // would raise the unsaved-changes prompt over the rest of the case.
+        (await waitFor(
+          `window.api.readFile(${JSON.stringify(path.join(ws, 'inbox', 'Untitled-2.txt'))}).then((r) => r.content === 'dropped')`,
+          { timeoutMs: 10_000 }
+        ))
     )
+    await sleep(300)
     await ui.closeTab('Untitled-2.txt')
     await sleep(300)
 
