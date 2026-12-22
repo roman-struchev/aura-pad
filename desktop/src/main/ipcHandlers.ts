@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { handleInvoke, handleInvokeWithEvent, handleSend } from './ipc'
 import {
   loadWorkspaces,
@@ -26,6 +26,7 @@ import {
   loadOutsideFolders
 } from './recentExternalFiles'
 import { listPathMatches } from './pathBrowse'
+import { createScratchFile, discardScratchIfEmpty, isScratchPath, moveScratchTo } from './scratches'
 import { replaceInFiles, undoReplaceInFiles } from './replaceInFiles'
 import { readImageDataUrl, savePastedImage } from './pastedImages'
 import { readHttpEnvironments } from './httpEnv'
@@ -341,10 +342,10 @@ function registerWorkspaceIpc(): void {
     return paths
   })
 
-  handleInvoke('move-path', async (sourcePath, targetDirPath) => {
+  handleInvoke('move-path', async (sourcePath, targetDirPath, newName) => {
     const denial = pathDenial(sourcePath, targetDirPath)
     if (denial) return { success: false, error: denial }
-    const result = await movePath(sourcePath, targetDirPath)
+    const result = await movePath(sourcePath, targetDirPath, newName)
     if (result.success) setupWatchers()
     return result
   })
@@ -525,9 +526,44 @@ function registerWorkTogetherIpc(): void {
   })
 }
 
+// Cmd+T's Untitled-N.txt and what becomes of it - see src/main/scratches.ts.
+function registerScratchIpc(): void {
+  handleInvoke('create-scratch', () => {
+    try {
+      return createScratchFile()
+    } catch {
+      return null
+    }
+  })
+
+  handleInvokeWithEvent('save-scratch-as', async (event, filePath) => {
+    if (!isScratchPath(filePath)) return { error: 'Only an Untitled scratch tab can be moved.' }
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.SaveDialogOptions = {
+      defaultPath: path.join(app.getPath('documents'), path.basename(filePath))
+    }
+    const result = parent
+      ? await dialog.showSaveDialog(parent, options)
+      : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) return null
+    try {
+      moveScratchTo(filePath, result.filePath)
+    } catch (e) {
+      return { error: (e as Error).message }
+    }
+    // The user picked it in a native dialog: theirs to read and write from
+    // now on, like a file they opened from Finder.
+    grantPath(result.filePath)
+    return { newPath: result.filePath }
+  })
+
+  handleSend('discard-scratch', (_event, filePath) => discardScratchIfEmpty(filePath))
+}
+
 export function registerIpcHandlers(): void {
   registerAppIpc()
   registerWorkspaceIpc()
+  registerScratchIpc()
   registerDropGrantIpc()
   registerGitIpc()
   registerGoogleTasksIpc()

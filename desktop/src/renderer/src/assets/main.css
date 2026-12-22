@@ -322,3 +322,15 @@ body {
   opacity: 0.45;
   font-style: italic;
 }
+
+/* The name/type strip over an Untitled tab (ScratchNamer) follows the width of
+   the editor, not of the window: with little room its button is icon-only. */
+.scratch-strip {
+  container-type: inline-size;
+}
+
+@container (max-width: 620px) {
+  .scratch-strip-label {
+    display: none;
+  }
+}

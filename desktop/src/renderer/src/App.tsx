@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import type { FileNode } from './components/FileTree'
 import { GlobalSearch } from './components/GlobalSearch'
 import { FileSearch } from './components/FileSearch'
@@ -17,6 +17,9 @@ import { FileActions } from './components/FileActions'
 import { TerminalPanel } from './components/TerminalPanel'
 import { UpdateToast } from './components/UpdateToast'
 import { NameInputModal } from './components/NameInputModal'
+import { MoveToProjectModal } from './components/MoveToProjectModal'
+import { ScratchNamer } from './components/ScratchNamer'
+import { Modal } from './components/Modal'
 import { HttpSaveRequestModal } from './components/HttpSaveRequestModal'
 import { PortsTab } from './components/PortsTab'
 import { AiModals } from './components/AiModals'
@@ -61,6 +64,8 @@ import type { HttpRequestSpec } from '../../shared/http'
 import { TranslatePopup } from './components/TranslatePopup'
 import { DialogHost } from './components/DialogHost'
 import { alertDialog } from './lib/dialogs'
+import { isScratchPath, isUntitledScratch } from './lib/scratch'
+import { untitledNumber } from '../../shared/scratchName'
 import { useStableCallback } from './lib/useStableCallback'
 import { findRepoForRoot } from './lib/repoForRoot'
 import {
@@ -86,9 +91,9 @@ import {
 } from './lib/http/httpFile'
 import { setHttpBlockHandlers } from './lib/http/monacoHttp'
 import { getLanguage } from './lib/language'
-import { modelPath } from './lib/modelUri'
+import { modelPath, modelUri } from './lib/modelUri'
 import { getMonacoTheme } from './lib/editorTheme'
-import { dirname, isUnderAnyRoot } from './lib/path'
+import { basename, dirname, isUnderAnyRoot } from './lib/path'
 import { prettyPrintMarkup } from './lib/formatMarkup'
 import { quoteForShell } from './lib/shellQuote'
 import { MONO_FONT_FAMILY } from './lib/fonts'
@@ -159,6 +164,7 @@ function App(): React.JSX.Element {
   // tree, no git panel, no terminal. Those all belong to the main window,
   // which is also where the tab goes when it is pushed back.
   const isLeanWindow = windowInit !== null && !windowInit.primary
+  const scratchDir = windowInit?.scratchDir ?? null
   // The menu-action handler subscribes once, so it reads this through a ref
   // like it does the tabs themselves.
   const isLeanWindowRef = useRef(isLeanWindow)
@@ -168,7 +174,8 @@ function App(): React.JSX.Element {
     settingsLoaded && windowInit !== null,
     workTogether.isSharing,
     workTogether.stop,
-    windowInit?.primary ?? true
+    windowInit?.primary ?? true,
+    scratchDir
   )
   // Lets a resumed session whose model didn't exist yet at reconnect time
   // (the tab wasn't open, or wasn't the active one) bind to it once it
@@ -429,6 +436,11 @@ function App(): React.JSX.Element {
       // Extension tabs (ext://...) are synthetic, not real files, so they
       // never belong in the "Recently Opened (Outside)" list.
       if (isExtensionPath(tabPath)) continue
+      // Untitled scratches (Cmd+T) live in the app's own folder: they are
+      // reached through their tabs, and most are deleted as soon as they are
+      // closed empty - an entry would only point at nothing. One the user
+      // named is listed: once its tab is closed, nothing else leads to it.
+      if (isUntitledScratch(tabPath, scratchDir)) continue
       if (isUnderAnyRoot(tabPath, rootPaths)) continue
       // A file inside a listed outside folder is reached through that folder:
       // it gets no entry of its own, it keeps the folder's from ageing out.
@@ -445,10 +457,15 @@ function App(): React.JSX.Element {
       const coveredByFolder = outsideFolderPaths.some(
         (f) => f !== entry.path && isUnderAnyRoot(entry.path, [f])
       )
-      if (isExtensionPath(entry.path) || isUnderAnyRoot(entry.path, rootPaths) || coveredByFolder)
+      if (
+        isExtensionPath(entry.path) ||
+        isUntitledScratch(entry.path, scratchDir) ||
+        isUnderAnyRoot(entry.path, rootPaths) ||
+        coveredByFolder
+      )
         recentExternalFiles.remove(entry.path)
     }
-  }, [openTabPathsKey, rootPathsKey, outsideFoldersKey, tree.rootsLoaded])
+  }, [openTabPathsKey, rootPathsKey, outsideFoldersKey, tree.rootsLoaded, scratchDir])
   const sidebarWidth = useSidebarWidth(settings.sidebarWidth, settings.sidebarPosition, (w) =>
     updateSetting('sidebarWidth', w)
   )
@@ -623,9 +640,98 @@ function App(): React.JSX.Element {
     return () => window.removeEventListener('click', handleClickOutside)
   }, [])
 
-  useWindowLifecycle(tabsRef)
+  // Put the cursor into this file's text as soon as the editor shows it: a new
+  // file is for typing into, wherever focus was when it was asked for. An
+  // object, so asking for the same path again is a new request.
+  const [focusRequest, setFocusRequest] = useState<{ path: string } | null>(null)
+  const handledFocusRef = useRef<{ path: string } | null>(null)
+  useEffect(() => {
+    if (!focusRequest || handledFocusRef.current === focusRequest) return
+    if (tabs.selectedPath !== focusRequest.path || !mountedEditor) return
+    if (mountedEditor.getModel()?.uri.toString() !== modelUri(focusRequest.path).toString()) return
+    handledFocusRef.current = focusRequest
+    mountedEditor.focus()
+  }, [focusRequest, tabs.selectedPath, mountedEditor])
+
+  // Cmd+N's window gets its scratch as an ordinary file request.
+  const handleFileRequested = useCallback((filePath: string): void => {
+    if (untitledNumber(basename(filePath)) !== null) setFocusRequest({ path: filePath })
+  }, [])
+  useWindowLifecycle(tabsRef, handleFileRequested)
+
+  // The name/type strip over the text of the active tab, for as long as the
+  // file is Untitled: also once there is text in it, since "this should be
+  // JSON" often comes after typing. Naming the file, moving it or the ✕ ends
+  // it. Not while the file is shared: a rename ends the session.
+  const [closedStrips, setClosedStrips] = useState<string[]>([])
+  const scratchStripPath =
+    tabs.selectedPath &&
+    isUntitledScratch(tabs.selectedPath, scratchDir) &&
+    !closedStrips.includes(tabs.selectedPath) &&
+    !workTogether.isSharing(tabs.selectedPath)
+      ? tabs.selectedPath
+      : null
+  const scratchNameRef = useRef<HTMLInputElement>(null)
+  const [scratchRenamePath, setScratchRenamePath] = useState<string | null>(null)
+
+  const renameScratch = async (
+    path: string,
+    name: string,
+    focusEditor: boolean
+  ): Promise<string | null> => {
+    const wasActive = tabs.selectedPath === path
+    const result = await tabs.renameScratch(path, name)
+    if ('error' in result) return result.error
+    if (result.newPath !== path) {
+      recentExternalFiles.remove(path)
+      // No tab left to list it from.
+      if (result.closed && !isUntitledScratch(result.newPath, scratchDir)) {
+        recentExternalFiles.touch(result.newPath)
+      }
+      // A strip put away stays away under the new type.
+      setClosedStrips((prev) => (prev.includes(path) ? [...prev, result.newPath] : prev))
+    }
+    if (focusEditor && wasActive) setFocusRequest({ path: result.newPath })
+    return null
+  }
+
+  // A scratch into a folder of a project: the picker (moveScratchPath is the
+  // file it is open for), or its tab dropped on the tree.
+  const [moveScratchPath, setMoveScratchPath] = useState<string | null>(null)
+  const canMoveScratch = tree.rootNodes.length > 0
+  const moveScratch = async (path: string, dir: string, name?: string): Promise<void> => {
+    const wasActive = tabs.selectedPath === path
+    // Before the move, never after it: a write to the old path would bring
+    // that file back.
+    if (!(await tabs.flushTab(path))) return
+    const newPath = await tree.handleMove(path, dir, name)
+    if (!newPath) return
+    recentExternalFiles.remove(path)
+    if (wasActive) setFocusRequest({ path: newPath })
+  }
+
+  // Cmd+T: an Untitled scratch file (src/main/scratches.ts) in a new tab of
+  // this window. Cmd+N, its new-window twin, is handled by main alone.
+  //
+  // With an empty one already in front there is nothing to add: the key goes
+  // to its text, and from the text to its name field.
+  const openScratchTab = async (): Promise<void> => {
+    if (scratchStripPath && tabsRef.current.fileContent === '') {
+      if (document.activeElement?.closest('.monaco-editor')) scratchNameRef.current?.focus()
+      else setFocusRequest({ path: scratchStripPath })
+      return
+    }
+    const filePath = await window.api.createScratch()
+    if (filePath) {
+      // The number may have been used before, by a tab whose strip was closed.
+      setClosedStrips((prev) => prev.filter((p) => p !== filePath))
+      setFocusRequest({ path: filePath })
+      tabsRef.current.openTab(filePath)
+    } else await alertDialog('Could not create a new file.')
+  }
 
   const menuActions: Record<MenuAction, () => void> = {
+    'new-tab': () => void openScratchTab(),
     'open-folder': () => treeRef.current.handleAddFolder(),
     save: () => tabsRef.current.handleSave(),
     // Context-sensitive: with focus anywhere inside the terminal panel (the
@@ -908,6 +1014,71 @@ function App(): React.JSX.Element {
         extras.push({ id: 'read-aloud', label: 'Read Aloud', group: 'Edit', run: startReadAloud })
       }
     }
+    // Selecting occurrences, IDEA-style - the keys are Monaco keybinding rules
+    // (monaco-setup.ts), listed here so they can be found at all.
+    // The editor is read when the command runs, not while the palette
+    // renders - a ref is not render state.
+    if (filePath && !isImagePath(filePath)) {
+      const mac = window.api.platform === 'darwin'
+      const occurrence = (
+        id: string,
+        label: string,
+        command: string,
+        accelerator: string
+      ): Command => ({
+        id,
+        label,
+        group: 'Edit',
+        accelerator,
+        run: () => {
+          const editor = editorInstanceRef.current
+          if (!editor) return
+          editor.focus()
+          editor.trigger('command-palette', command, null)
+        }
+      })
+      extras.push(
+        occurrence(
+          'add-next-occurrence',
+          'Add Selection for Next Occurrence',
+          'editor.action.addSelectionToNextFindMatch',
+          mac ? 'Ctrl+G' : 'Alt+J'
+        ),
+        occurrence(
+          'unselect-occurrence',
+          'Unselect Occurrence',
+          'cursorUndo',
+          mac ? 'Ctrl+Shift+G' : 'Alt+Shift+J'
+        ),
+        occurrence(
+          'select-all-occurrences',
+          'Select All Occurrences',
+          'editor.action.selectHighlights',
+          mac ? 'Ctrl+Mod+G' : 'Ctrl+Alt+Shift+J'
+        )
+      )
+    }
+    if (canMoveScratch && isScratchPath(filePath, scratchDir)) {
+      extras.push({
+        id: 'move-to-project',
+        label: 'Move to Project…',
+        group: 'File',
+        run: () => setMoveScratchPath(filePath)
+      })
+    }
+    // Cmd+N belongs to main (a window is not the renderer's to open), so
+    // this is the palette's own route to the same thing: a scratch file,
+    // torn straight off into a window of its own.
+    extras.push({
+      id: 'new-window',
+      label: 'New Window',
+      group: 'File',
+      accelerator: 'Mod+N',
+      run: async () => {
+        const scratch = await window.api.createScratch()
+        if (scratch) window.api.openInNewWindow([scratch])
+      }
+    })
     extras.push({
       id: 'new-terminal',
       label: 'New Terminal',
@@ -951,7 +1122,13 @@ function App(): React.JSX.Element {
   })
   const handleTreeContextMenu = useStableCallback(tree.handleContextMenu)
   const handleTreeCreateNew = useStableCallback(tree.startCreate)
-  const handleTreeMove = useStableCallback(tree.handleMove)
+  const handleTreeMove = useStableCallback((sourcePath: string, targetDirPath: string) => {
+    if (isScratchPath(sourcePath, scratchDir)) {
+      // Dragged over from another window, the tab is that window's to hand
+      // back; its file is not open here.
+      if (tabs.tabs.some((t) => t.path === sourcePath)) void moveScratch(sourcePath, targetDirPath)
+    } else void tree.handleMove(sourcePath, targetDirPath)
+  })
   const handleTreeRowClick = useStableCallback(tree.handleRowClick)
   const handleTreeRunPython = useStableCallback((node: FileNode) => runPythonFile(node.path))
   const handleTreePreview = useStableCallback(previewMarkdown)
@@ -962,6 +1139,10 @@ function App(): React.JSX.Element {
   const handleTabTogglePin = useStableCallback(tabs.togglePin)
   const handleTabDetach = useStableCallback(tabs.detachTab)
   const handleTabReturn = useStableCallback(tabs.returnTab)
+  const handleSaveScratchAs = useStableCallback(async (path: string) => {
+    if (await tabs.saveScratchAs(path)) recentExternalFiles.remove(path)
+  })
+  const isScratchTab = useStableCallback((path: string) => isScratchPath(path, scratchDir))
   const handleTabReorder = useStableCallback(tabs.reorderTab)
   // Replace-in-files must not touch a file whose tab still holds unsaved
   // edits: that tab's next autosave would write the pre-replacement buffer
@@ -1019,6 +1200,11 @@ function App(): React.JSX.Element {
         voice={voice}
         readAloud={readAloud}
         onRevealActiveFile={revealActiveFile}
+        onMoveToProject={
+          canMoveScratch && !scratchStripPath && isScratchPath(tabs.selectedPath, scratchDir)
+            ? () => setMoveScratchPath(tabs.selectedPath)
+            : undefined
+        }
         onRunPython={() => tabs.selectedPath && runPythonFile(tabs.selectedPath)}
         onRunHttp={() => runHttpRequest()}
         onFormatDocument={formatActiveDocument}
@@ -1065,6 +1251,10 @@ function App(): React.JSX.Element {
             rootPaths={tree.rootNodes.map((r) => r.path)}
             reorderTab={handleTabReorder}
             isPathShared={workTogether.isSharing}
+            isScratch={isScratchTab}
+            saveScratchAs={handleSaveScratchAs}
+            renameScratch={setScratchRenamePath}
+            moveScratch={canMoveScratch ? setMoveScratchPath : undefined}
           />
         }
       />
@@ -1155,6 +1345,25 @@ function App(): React.JSX.Element {
                 path={tabs.selectedPath}
                 rootPaths={tree.rootNodes.map((r) => r.path)}
                 onRevealPath={revealPathInTree}
+              />
+            )}
+
+            {scratchStripPath && (
+              <ScratchNamer
+                key={scratchStripPath}
+                variant="strip"
+                fileName={basename(scratchStripPath)}
+                inputRef={scratchNameRef}
+                keyHint={tabs.fileContent === ''}
+                onRename={(name, focus) => renameScratch(scratchStripPath, name, focus)}
+                onCancel={() => setFocusRequest({ path: scratchStripPath })}
+                onMoveToProject={
+                  canMoveScratch ? () => setMoveScratchPath(scratchStripPath) : undefined
+                }
+                onClose={() => {
+                  setClosedStrips((prev) => [...prev, scratchStripPath])
+                  setFocusRequest({ path: scratchStripPath })
+                }}
               />
             )}
 
@@ -1449,6 +1658,36 @@ function App(): React.JSX.Element {
           onChange={tree.setRenameValue}
           onConfirm={tree.confirmRename}
           onCancel={() => tree.setRenameTarget(null)}
+        />
+      )}
+
+      {scratchRenamePath && (
+        <Modal
+          title={`Rename "${basename(scratchRenamePath)}"`}
+          width="w-[440px]"
+          onClose={() => setScratchRenamePath(null)}
+        >
+          <ScratchNamer
+            variant="dialog"
+            fileName={basename(scratchRenamePath)}
+            onRename={async (name, focus) => {
+              const problem = await renameScratch(scratchRenamePath, name, focus)
+              if (!problem) setScratchRenamePath(null)
+              return problem
+            }}
+          />
+        </Modal>
+      )}
+
+      {moveScratchPath && (
+        <MoveToProjectModal
+          fileName={basename(moveScratchPath)}
+          rootNodes={tree.rootNodes}
+          onMove={(dir, name) => {
+            setMoveScratchPath(null)
+            void moveScratch(moveScratchPath, dir, name)
+          }}
+          onClose={() => setMoveScratchPath(null)}
         />
       )}
 

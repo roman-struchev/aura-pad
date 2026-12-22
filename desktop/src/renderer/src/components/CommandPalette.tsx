@@ -12,7 +12,7 @@ interface CommandPaletteProps {
 // itself ("tgp" landing on Toggle Git Panel). Weight rather than a colour:
 // the app has four themes, two of them light, and an accent picked for one
 // of them is unreadable on another.
-const Highlighted: React.FC<{ text: string; indices: number[] }> = ({ text, indices }) => {
+export const Highlighted: React.FC<{ text: string; indices: number[] }> = ({ text, indices }) => {
   const marked = new Set(indices)
   return (
     <>

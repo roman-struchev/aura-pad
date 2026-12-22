@@ -5,6 +5,7 @@ import ignore, { type Ignore } from 'ignore'
 import { readConfigFile, writeConfigFile } from './configFile'
 import { loadOutsideFolders } from './recentExternalFiles'
 import { decodeFileBuffer, remapEncodingPaths } from './encoding'
+import { isScratchPath, moveScratchTo } from './scratches'
 import type { FileNode } from '../shared/fileNode'
 import type { SearchResponse, SearchResult } from '../shared/searchResult'
 import { buildIncludeMatcher, buildSearchRegex, type SearchOptions } from '../shared/searchQuery'
@@ -626,7 +627,14 @@ export async function deletePaths(targetPaths: string[]): Promise<PathsOpResult>
   }
 }
 
-export async function movePath(sourcePath: string, targetDirPath: string): Promise<PathOpResult> {
+export async function movePath(
+  sourcePath: string,
+  targetDirPath: string,
+  newName = path.basename(sourcePath)
+): Promise<PathOpResult> {
+  if (!isValidEntryName(newName)) {
+    return { success: false, error: 'Invalid name.' }
+  }
   try {
     const sourceParent = path.dirname(sourcePath)
     if (sourcePath === targetDirPath || sourceParent === targetDirPath) {
@@ -639,14 +647,17 @@ export async function movePath(sourcePath: string, targetDirPath: string): Promi
       return { success: false, error: 'Cannot move a folder into itself or its subfolder' }
     }
 
-    const newPath = path.join(targetDirPath, path.basename(sourcePath))
+    const newPath = path.join(targetDirPath, newName)
     if (fs.existsSync(newPath)) {
       return {
         success: false,
         error: 'A file or folder with this name already exists in the destination'
       }
     }
-    fs.renameSync(sourcePath, newPath)
+    // A scratch leaves the app's own folder, so its project may well be on
+    // another volume, where a plain rename fails.
+    if (isScratchPath(sourcePath)) moveScratchTo(sourcePath, newPath)
+    else fs.renameSync(sourcePath, newPath)
     remapEncodingPaths(sourcePath, newPath)
 
     // Keep workspace roots in sync if a root folder was moved

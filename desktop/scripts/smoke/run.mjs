@@ -63,6 +63,7 @@ const CASE_FILES = [
   'security.mjs',
   'update-toast.mjs',
   'windows.mjs',
+  'scratch.mjs',
   // Last: it closes and reopens the window, so anything after it would be
   // talking to a renderer target that no longer exists.
   'lifecycle.mjs'

@@ -50,6 +50,38 @@ monaco.editor.addKeybindingRule({
   command: null
 })
 
+// Selecting occurrences with IntelliJ IDEA's keys, since Cmd+D (VS Code's
+// "add next occurrence") is dictation's. Rules added here are resolved after
+// Monaco's own, so they win: on macOS that retires Monaco's Ctrl+G "go to
+// line", which the app already does with Cmd+L. "Unselect occurrence" is
+// Monaco's cursor undo - it takes back the last caret added. The same three
+// commands are listed in Find Action (paletteCommands in App.tsx).
+const OCCURRENCE_KEYS =
+  window.api.platform === 'darwin'
+    ? {
+        next: monaco.KeyMod.WinCtrl | monaco.KeyCode.KeyG,
+        unselect: monaco.KeyMod.WinCtrl | monaco.KeyMod.Shift | monaco.KeyCode.KeyG,
+        all: monaco.KeyMod.WinCtrl | monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyG
+      }
+    : {
+        next: monaco.KeyMod.Alt | monaco.KeyCode.KeyJ,
+        unselect: monaco.KeyMod.Alt | monaco.KeyMod.Shift | monaco.KeyCode.KeyJ,
+        all: monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyMod.Shift | monaco.KeyCode.KeyJ
+      }
+monaco.editor.addKeybindingRules([
+  {
+    keybinding: OCCURRENCE_KEYS.next,
+    command: 'editor.action.addSelectionToNextFindMatch',
+    when: 'editorFocus'
+  },
+  { keybinding: OCCURRENCE_KEYS.unselect, command: 'cursorUndo', when: 'textInputFocus' },
+  {
+    keybinding: OCCURRENCE_KEYS.all,
+    command: 'editor.action.selectHighlights',
+    when: 'editorFocus'
+  }
+])
+
 // Cmd+L belongs to "Go to Line…" (a renderer shortcut, see
 // hooks/useGlobalHotkeys.ts). Monaco binds it to "expand line selection" and
 // preventDefaults it, which with the editor focused - the one place the

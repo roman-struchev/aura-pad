@@ -323,18 +323,25 @@ export function useWorkspaceTree(callbacks: UseWorkspaceTreeCallbacks) {
     }
   }
 
-  const handleMove = async (sourcePath: string, targetDirPath: string): Promise<void> => {
-    if (sourcePath === targetDirPath) return
-    const result = await window.api.movePath(sourcePath, targetDirPath)
+  // Resolves to where it went, or null (the reason has been shown).
+  // `newName` renames it on the way, in one step.
+  const handleMove = async (
+    sourcePath: string,
+    targetDirPath: string,
+    newName?: string
+  ): Promise<string | null> => {
+    if (sourcePath === targetDirPath) return null
+    const result = await window.api.movePath(sourcePath, targetDirPath, newName)
     if (!result.success || !result.newPath) {
       if (result.error) await alertDialog(result.error)
-      return
+      return null
     }
     if (result.trees) setRootNodes(result.trees)
     setRevealPath(targetDirPath)
     callbacks.onPathChanged(sourcePath, result.newPath)
     setSelectedPaths([result.newPath])
     setAnchorPath(result.newPath)
+    return result.newPath
   }
 
   // Paste target: the folder itself when a folder was hit, otherwise the

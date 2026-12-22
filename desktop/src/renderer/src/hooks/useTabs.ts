@@ -4,6 +4,8 @@ import { alertDialog, confirmDialog } from '../lib/dialogs'
 import { isExtensionPath } from '../../../shared/extensionTab'
 import { isImagePath, isMarkdownPath } from '../lib/fileType'
 import { modelUri } from '../lib/modelUri'
+import { isScratchPath, isUntitledScratch, scratchNameProblem } from '../lib/scratch'
+import { basename } from '../lib/path'
 
 export type OpenTab = {
   path: string
@@ -63,7 +65,10 @@ export function useTabs(
   settingsLoaded: boolean,
   isPathShared?: (path: string) => boolean,
   stopSharing?: (path: string) => void,
-  ownsSession = true
+  ownsSession = true,
+  // Where Cmd+T's Untitled scratch files live (WindowInit.scratchDir); null
+  // until main has said.
+  scratchDir: string | null = null
 ) {
   const [tabs, setTabs] = useState<OpenTab[]>([])
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null)
@@ -91,6 +96,14 @@ export function useTabs(
   // Read by the paste handler below, which subscribes once and would otherwise
   // close over whichever tab was active when it did.
   const activeTabPathRef = useRef<string | null>(null)
+
+  // The active file's cursor, scroll and focus while its path changes: a new
+  // path is a new Monaco model, which would start at the top and unfocused.
+  const movedViewRef = useRef<{
+    path: string
+    view: monaco.editor.ICodeEditorViewState | null
+    focused: boolean
+  } | null>(null)
 
   const activeTab = tabs.find((t) => t.path === activeTabPath) ?? null
   const selectedPath = activeTab?.path ?? null
@@ -293,6 +306,17 @@ export function useTabs(
     activeTabPathRef.current = activeTabPath
   }, [activeTabPath])
 
+  // The editor (a child) has switched to the new model by the time this runs.
+  useEffect(() => {
+    const moved = movedViewRef.current
+    movedViewRef.current = null
+    const editor = editorRef.current
+    if (!moved || !editor || moved.path !== activeTabPath) return
+    if (editor.getModel()?.uri.toString() !== modelUri(moved.path).toString()) return
+    if (moved.view) editor.restoreViewState(moved.view)
+    if (moved.focused) editor.focus()
+  }, [activeTabPath])
+
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
       const target = event.target
@@ -399,10 +423,17 @@ export function useTabs(
   // Always a functional update, so bulk closes (which call this in a loop,
   // each iteration awaiting a possible confirm dialog first) can't clobber
   // each other by acting on a stale `tabs` snapshot from render time.
-  const removeTabFromState = (path: string): void => {
+  //
+  // `discard` is false only when the tab is moving to another window rather
+  // than closing: an empty Untitled scratch that is closed is deleted (main
+  // re-checks it is empty on disk), and so has nothing to reopen.
+  const removeTabFromState = (path: string, discard = true): void => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    const discarded = discard && !!tab && tab.content === '' && isUntitledScratch(path, scratchDir)
+    if (discarded) window.api.discardScratch(path)
     setTabs((prev) => prev.filter((t) => t.path !== path))
     closedStackRef.current = closedStackRef.current.filter((p) => p !== path)
-    closedStackRef.current.push(path)
+    if (!discarded) closedStackRef.current.push(path)
     if (closedStackRef.current.length > CLOSED_STACK_LIMIT) closedStackRef.current.shift()
 
     // Monaco keeps every path's model alive for the life of the app (so
@@ -423,10 +454,10 @@ export function useTabs(
   // The part of closing that isn't the question: drop the tab and move the
   // selection to a sensible neighbour. Shared with detachTab, which has
   // nothing to confirm - the file is written and reopened, not discarded.
-  const dropTab = (path: string): void => {
+  const dropTab = (path: string, discard = true): void => {
     const currentTabs = tabsRef.current
     const idx = currentTabs.findIndex((t) => t.path === path)
-    removeTabFromState(path)
+    removeTabFromState(path, discard)
 
     if (activeTabPath === path) {
       const filtered = currentTabs.filter((t) => t.path !== path)
@@ -462,8 +493,56 @@ export function useTabs(
     } else {
       window.api.openInNewWindow([path])
     }
-    dropTab(path)
+    dropTab(path, false)
     return true
+  }
+
+  // Save As… on an Untitled scratch tab: flush the buffer, let main ask where
+  // and move the file there, then follow it with the tab - the same remap a
+  // rename in the tree does, so the editor picks up the new name's language.
+  // Resolves to whether the file moved.
+  const saveScratchAs = async (path: string): Promise<boolean> => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    if (!tab || !isScratchPath(path, scratchDir)) return false
+    if (!tab.isSaved && !(await writeTab(path, tab.content))) return false
+    const result = await window.api.saveScratchAs(path)
+    if (!result) return false
+    if (result.error || !result.newPath) {
+      await alertDialog(result.error || 'Could not save the file.')
+      return false
+    }
+    remapTabPaths(path, result.newPath)
+    return true
+  }
+
+  // Before its file moves: a dirty buffer written now is not written later, to
+  // the path the file has left.
+  const flushTab = async (path: string): Promise<boolean> => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    return !tab || tab.isSaved || writeTab(path, tab.content)
+  }
+
+  // A new name or type for a scratch, in place - the strip in an empty one and
+  // Rename… in its tab's menu. The buffer is flushed first: an autosave still
+  // armed for the old path would bring that file back. `closed`: the tab went
+  // away meanwhile - clicking its ✕ also leaves the name field, which renames.
+  const renameScratch = async (
+    path: string,
+    name: string
+  ): Promise<{ newPath: string; closed?: boolean } | { error: string }> => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    if (!tab || !isScratchPath(path, scratchDir)) return { error: 'This tab is not a new file.' }
+    if (name === basename(path)) return { newPath: path }
+    const problem = scratchNameProblem(name)
+    if (problem) return { error: problem }
+    if (!(await flushTab(path))) return { error: 'Could not save the file.' }
+    const result = await window.api.renamePath(path, name)
+    if (!result.success || !result.newPath) {
+      return { error: result.error || 'Could not rename the file.' }
+    }
+    const closed = !tabsRef.current.some((t) => t.path === path)
+    remapTabPaths(path, result.newPath)
+    return { newPath: result.newPath, closed }
   }
 
   const detachTab = (path: string): Promise<boolean> => moveTabToWindow(path, false)
@@ -607,6 +686,25 @@ export function useTabs(
   // Keep open tab paths in sync when a file/folder is renamed or moved in
   // the tree - otherwise the tab would keep pointing at the old path.
   const remapTabPaths = (oldPath: string, newPath: string): void => {
+    const remap = (p: string): string =>
+      p === oldPath || p.startsWith(oldPath + '/') ? newPath + p.slice(oldPath.length) : p
+    // Closed tabs too, or Reopen Closed Tab would look for the old name.
+    closedStackRef.current = closedStackRef.current.map(remap)
+
+    const editor = editorRef.current
+    const activePath = activeTabPathRef.current
+    if (
+      activePath &&
+      remap(activePath) !== activePath &&
+      editor?.getModel()?.uri.toString() === modelUri(activePath).toString()
+    ) {
+      movedViewRef.current = {
+        path: remap(activePath),
+        view: editor.saveViewState(),
+        focused: !!editor.getDomNode()?.contains(document.activeElement)
+      }
+    }
+
     // Read before the state update (not computed inside setTabs' updater,
     // which must stay side-effect free) so the old paths' now-orphaned
     // Monaco models - nothing points at them anymore once the tab's path
@@ -617,12 +715,7 @@ export function useTabs(
       .map((t) => t.path)
 
     setTabs((prev) =>
-      prev.map((t) => {
-        if (t.path === oldPath) return { ...t, path: newPath }
-        if (t.path.startsWith(oldPath + '/'))
-          return { ...t, path: newPath + t.path.slice(oldPath.length) }
-        return t
-      })
+      prev.map((t) => (remap(t.path) === t.path ? t : { ...t, path: remap(t.path) }))
     )
     for (const oldTabPath of affectedOldPaths) {
       // A live share under the old path can't follow the rename (its session
@@ -631,12 +724,7 @@ export function useTabs(
       if (isPathShared?.(oldTabPath)) stopSharing?.(oldTabPath)
       monaco.editor.getModel(modelUri(oldTabPath))?.dispose()
     }
-    setActiveTabPath((prev) => {
-      if (!prev) return prev
-      if (prev === oldPath) return newPath
-      if (prev.startsWith(oldPath + '/')) return newPath + prev.slice(oldPath.length)
-      return prev
-    })
+    setActiveTabPath((prev) => prev && remap(prev))
   }
 
   // Close any tabs pointing at a path (or, for a deleted folder, any path
@@ -852,6 +940,9 @@ export function useTabs(
     reorderTab,
     detachTab,
     returnTab,
+    saveScratchAs,
+    renameScratch,
+    flushTab,
     handleSave,
     saveAllDirtyFileTabs,
     handleEditorChange,

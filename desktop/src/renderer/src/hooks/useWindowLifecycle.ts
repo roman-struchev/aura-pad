@@ -8,16 +8,21 @@ interface TabsForLifecycle {
 
 // The window's conversation with main about files arriving from the OS and
 // the window going away. Reads tabs through a ref: these subscribe once.
-export function useWindowLifecycle(tabsRef: RefObject<TabsForLifecycle>): void {
+export function useWindowLifecycle(
+  tabsRef: RefObject<TabsForLifecycle>,
+  // Told about each file main asks for. A state setter: subscribed to once.
+  onFileRequested: (filePath: string) => void
+): void {
   // Opening a file via the OS ("Open With AuraPad", double-click once
   // registered as a handler, or a second launch attempt while already
   // running) arrives here as a plain path - just open it like any other file.
   useEffect(() => {
     const unsubscribe = window.api.onOpenFileRequest((filePath) => {
       tabsRef.current.openTab(filePath)
+      onFileRequested(filePath)
     })
     return unsubscribe
-  }, [tabsRef])
+  }, [tabsRef, onFileRequested])
 
   // Tells main it's now safe to deliver a file-open request directly instead
   // of queuing it - must run only once, after the subscription above is in

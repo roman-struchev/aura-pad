@@ -16,6 +16,8 @@ import { registerWorkTogetherWindowProvider, disconnectAllSessions } from './wor
 import { buildAppMenu } from './menu'
 import { initAutoUpdater } from './updater'
 import { pruneLocalHistory } from './localHistory'
+import { createScratchFile, pruneEmptyScratches, scratchDir } from './scratches'
+import { loadOpenTabsState } from './openTabsState'
 
 // Opening a file via "Open With" (or dropping one on the dock icon on macOS)
 // only reaches this process, not the renderer directly - forward it over
@@ -313,8 +315,27 @@ handleSend('decline-close', () => {
 // 'open-file-request' - only from this point on is it safe to deliver a file
 // open directly instead of queuing it.
 handleInvokeWithEvent('get-window-init', (event) => ({
-  primary: windowInits.get(event.sender.id)?.primary ?? false
+  primary: windowInits.get(event.sender.id)?.primary ?? false,
+  scratchDir: scratchDir()
 }))
+
+// Cmd+N: a new window holding a fresh Untitled scratch - the same lean window
+// a torn-off tab gets (just the tab strip and the editor, gone with its last
+// tab). With no window open at all (macOS keeps running without one) it is
+// the main window instead: createWindow makes the first window primary, and
+// the watchers that window-all-closed tore down need re-arming, as on a dock
+// click (see 'activate' below).
+function openScratchWindow(): void {
+  let filePath: string
+  try {
+    filePath = createScratchFile()
+  } catch {
+    return
+  }
+  const hadNoWindows = BrowserWindow.getAllWindows().length === 0
+  createWindow({ paths: [filePath] })
+  if (hadNoWindows) setupWatchers()
+}
 
 // Tearing a tab off.
 handleSend('open-in-new-window', (_event, paths) => {
@@ -367,8 +388,11 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(
     buildAppMenu((action) => {
       const win = BrowserWindow.getFocusedWindow() ?? primaryWindowRef
+      // Cmd+T with every window closed (macOS) has no window to open a tab
+      // in - it opens one.
+      if (!win && action === 'new-tab') return openScratchWindow()
       win?.webContents.send('menu-action', action)
-    })
+    }, openScratchWindow)
   )
 
   // Registered once for the app's lifetime - always resolves to whatever
@@ -377,6 +401,9 @@ app.whenReady().then(() => {
   registerCreatePtyHandler()
   registerWorkTogetherWindowProvider(() => primaryWindowRef)
 
+  // Before the window restores its session: the scratches it reopens stay,
+  // empty ones left behind by a torn-off window closed whole go.
+  pruneEmptyScratches(loadOpenTabsState().paths)
   createWindow({ paths: [], primary: true })
   setupWatchers()
   initAutoUpdater()
